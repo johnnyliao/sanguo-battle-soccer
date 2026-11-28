@@ -1,11 +1,13 @@
 // Lord cosmetic gear (R3b-2, 外觀部件拼裝): builds the parts a look picks (shared/cosmetics.ts) from plain Parts welded to
 // the lord model's R15 parts. Client only. Part sizes are taken from the model's own Head and UpperTorso, so applyLook
 // must run after makeAvatar has scaled the model. Every gear part is named "RankGear_…", massless and non-colliding; a
-// repeat call removes the old gear first. Placeholder look until R3b-4 (3D art). The effect slots (beast, trail, orbit,
+// repeat call removes the old gear first. Helmets use the 3D meshes in ReplicatedStorage.LookMeshes when present (R3b-4), else plain Parts. The effect slots (beast, trail, orbit,
 // entrance, goal) are R3b-3 and are not built here.
 import type { LordClass } from "shared/game/data";
 import type { LookMap, Slot } from "shared/cosmetics";
 import { ART4 } from "./artIds";
+
+const ReplicatedStorage = game.GetService("ReplicatedStorage");
 
 const PREFIX = "RankGear_";
 /** Length of PREFIX (9). */
@@ -36,10 +38,32 @@ const FLAG_X: Record<number, number[]> = {
 	4: [-0.45, -0.15, 0.15, 0.45],
 };
 
-/** Removes the gear of an earlier call (every part named with the RankGear_ prefix). */
+/** Attribute on a hair Handle that a 3D helmet hid: its transparency before hiding. */
+const HID_HAIR = "RankGearHairTransparency";
+
+/** Removes the gear of an earlier call (every part named with the RankGear_ prefix) and shows hair a helmet hid. */
 function clearGear(model: Model): void {
 	for (const d of model.GetDescendants()) {
 		if (string.sub(d.Name, 1, PREFIX_LEN) === PREFIX) d.Destroy();
+		else if (d.IsA("BasePart")) {
+			const was = d.GetAttribute(HID_HAIR);
+			if (typeIs(was, "number")) {
+				d.Transparency = was;
+				d.SetAttribute(HID_HAIR, undefined);
+			}
+		}
+	}
+}
+
+/** Hides the model's hair accessories (they poke through a closed 3D helmet). clearGear shows them again. */
+function hideHair(model: Instance): void {
+	for (const acc of model.GetDescendants()) {
+		if (!acc.IsA("Accessory") || acc.AccessoryType !== Enum.AccessoryType.Hair) continue;
+		for (const d of acc.GetDescendants()) {
+			if (!d.IsA("BasePart") || d.GetAttribute(HID_HAIR) !== undefined) continue;
+			d.SetAttribute(HID_HAIR, d.Transparency);
+			d.Transparency = 1;
+		}
 	}
 }
 
@@ -106,8 +130,49 @@ function addHeadwear(head: BasePart, kind: string, metal: Color3, main: Color3):
 	}
 }
 
-/** Helmet part ids → the headwear kind and metal colour. */
+/**
+ * 3D helmet from ReplicatedStorage.LookMeshes (AI-generated meshes saved in the place, named by cosmetic id, front = -Z).
+ * Fit attributes on each template, tuned in Studio: FitDepth = helmet depth / head depth, FitOffsetY = centre height
+ * above the head centre in head heights, FitRotX (optional, degrees) = turn about X before fitting, HideHair (optional)
+ * = hide hair accessories while worn.
+ */
+function addMeshHelmet(head: BasePart, id: string): boolean {
+	const folder = ReplicatedStorage.FindFirstChild("LookMeshes");
+	const tpl = folder?.FindFirstChild(id);
+	if (tpl === undefined || !tpl.IsA("Model")) return false;
+	const depth = tpl.GetAttribute("FitDepth");
+	const offsetY = tpl.GetAttribute("FitOffsetY");
+	if (!typeIs(depth, "number") || !typeIs(offsetY, "number")) return false;
+	const rotX = tpl.GetAttribute("FitRotX");
+	const turn = CFrame.Angles(math.rad(typeIs(rotX, "number") ? rotX : 0), 0, 0);
+	const m = tpl.Clone();
+	m.Name = `${PREFIX}MeshHelmet`;
+	// Turn first, so the box is measured along the head's axes.
+	m.PivotTo(turn);
+	const [, size] = m.GetBoundingBox();
+	m.ScaleTo((m.GetScale() * head.Size.Z * depth) / size.Z);
+	m.PivotTo(head.CFrame.mul(new CFrame(0, offsetY * head.Size.Y, 0)).mul(turn));
+	for (const d of m.GetDescendants()) {
+		if (!d.IsA("BasePart")) continue;
+		d.Anchored = false;
+		d.CanCollide = false;
+		d.CanQuery = false;
+		d.CanTouch = false;
+		d.Massless = true;
+		const weld = new Instance("Weld");
+		weld.Part0 = head;
+		weld.Part1 = d;
+		weld.C0 = head.CFrame.Inverse().mul(d.CFrame);
+		weld.Parent = d;
+	}
+	m.Parent = head.Parent;
+	if (tpl.GetAttribute("HideHair") === true && head.Parent !== undefined) hideHair(head.Parent);
+	return true;
+}
+
+/** Helmet part ids → the 3D mesh when the place has one, else the headwear kind and metal colour. */
 function addHelmet(head: BasePart, id: string, main: Color3): void {
+	if (addMeshHelmet(head, id)) return;
 	if (id === "helmet_cloth") addHeadwear(head, "cloth", main, main);
 	else if (id === "helmet_leather") addHeadwear(head, "leather", METAL_LEATHER, main);
 	else if (id === "helmet_iron_plume") addHeadwear(head, "plume", METAL_IRON, main);

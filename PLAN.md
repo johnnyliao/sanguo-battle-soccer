@@ -653,6 +653,8 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
   - [ ] R3b-4 美術到後：照第 7 批部件概念圖生成 3D 頭盔、肩甲、胸甲、披風、背飾，換掉簡易零件；神獸、光翼換成貼圖
     - [x] 2D 貼圖已套用（698b252）：部件圖示、階級徽章、晉升標題；神獸、光翼、光環、漩渦、金龍鱗光軌改用貼圖；Studio 測試主公截圖確認
     - 3D 試做（2026-11-28）：generate_mesh（文字）做出的龍首盔可用但偏米白；generate_procedural_model 照部件表會把灰色方頭一起拼進去，不能用 → 3D 部件一律用 generate_mesh，提示詞加「亮金、金屬光澤」
+    - [x] 3D 頭盔 6 頂（generate_mesh）存在 place 的 ReplicatedStorage.LookMeshes（以部件 id 命名，Rojo 不管這裡）；屬性 FitDepth / FitOffsetY / FitRotX / HideHair 在 Studio 調；rankGear.addMeshHelmet 有模型就用、沒有就退回 Part。龍首、鳳翅用 SurfaceAppearance 上金色。**改模型後要存 sanguo.rbxl 並發佈**
+    - [ ] 下一步：肩甲 4 種、胸甲 8 種（胸甲較難，可能保留 Part＋貼圖）、靠旗
     - 未驗：營帳外觀頁圖示、階級徽章、晉升畫面（studio-checker 找不到營帳入口，要先打完教學）
 - 美術：第 7 批（docs/art/README.md 第十一節，部件版）。
 
