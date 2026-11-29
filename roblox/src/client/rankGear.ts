@@ -42,6 +42,13 @@ const FLAG_X: Record<number, number[]> = {
 /** Attribute on a hair Handle that a 3D helmet hid: its transparency before hiding. */
 const HID_HAIR = "RankGearHairTransparency";
 
+/** Temporary fitting values for one cosmetic during a Studio preview. */
+export interface LookFitOverride {
+	readonly id: string;
+	readonly depth: number;
+	readonly offsetY: number;
+}
+
 /** Removes the gear of an earlier call (every part named with the RankGear_ prefix) and shows hair a helmet hid. */
 function clearGear(model: Model): void {
 	for (const d of model.GetDescendants()) {
@@ -161,11 +168,11 @@ function mountGearModel(anchor: BasePart, model: Model): void {
  * above the head centre in head heights, FitRotX (optional, degrees) = turn about X before fitting, HideHair (optional)
  * = hide hair accessories while worn.
  */
-function addMeshHelmet(head: BasePart, id: string): boolean {
+function addMeshHelmet(head: BasePart, id: string, fit?: LookFitOverride): boolean {
 	const tpl = findGearTemplate(id);
 	if (tpl === undefined) return false;
-	const depth = tpl.GetAttribute("FitDepth");
-	const offsetY = tpl.GetAttribute("FitOffsetY");
+	const depth = fit?.depth ?? tpl.GetAttribute("FitDepth");
+	const offsetY = fit?.offsetY ?? tpl.GetAttribute("FitOffsetY");
 	if (!typeIs(depth, "number") || !typeIs(offsetY, "number")) return false;
 	const rotX = tpl.GetAttribute("FitRotX");
 	const turn = CFrame.Angles(math.rad(typeIs(rotX, "number") ? rotX : 0), 0, 0);
@@ -182,8 +189,8 @@ function addMeshHelmet(head: BasePart, id: string): boolean {
 }
 
 /** Helmet part ids → the 3D mesh when the place has one, else the headwear kind and metal colour. */
-function addHelmet(head: BasePart, id: string, main: Color3): void {
-	if (addMeshHelmet(head, id)) return;
+function addHelmet(head: BasePart, id: string, main: Color3, fit?: LookFitOverride): void {
+	if (addMeshHelmet(head, id, fit)) return;
 	if (id === "helmet_cloth") addHeadwear(head, "cloth", main, main);
 	else if (id === "helmet_leather") addHeadwear(head, "leather", METAL_LEATHER, main);
 	else if (id === "helmet_iron_plume") addHeadwear(head, "plume", METAL_IRON, main);
@@ -261,11 +268,11 @@ function shoulderModelDepth(model: Model): number {
 }
 
 /** One 3D model holds both guards, with the pivot between the shoulders. */
-function addMeshShoulders(torso: BasePart, id: string): boolean {
+function addMeshShoulders(torso: BasePart, id: string, fit?: LookFitOverride): boolean {
 	const template = findGearTemplate(id);
 	if (template === undefined || !template.Archivable) return false;
-	const depth = template.GetAttribute("FitDepth") ?? 1.2;
-	const offsetY = template.GetAttribute("FitOffsetY") ?? 0.38;
+	const depth = fit?.depth ?? template.GetAttribute("FitDepth") ?? 1.2;
+	const offsetY = fit?.offsetY ?? template.GetAttribute("FitOffsetY") ?? 0.38;
 	const rotX = template.GetAttribute("FitRotX") ?? 0;
 	if (!isFiniteNumber(depth) || depth <= 0 || !isFiniteNumber(offsetY) || !isFiniteNumber(rotX)) return false;
 	const turn = CFrame.Angles(math.rad(rotX), 0, 0);
@@ -290,8 +297,8 @@ function addMeshShoulders(torso: BasePart, id: string): boolean {
 }
 
 /** Shoulder guards from LookMeshes, with simple parts available when a template is missing or invalid. */
-function addShoulders(torso: BasePart, id: string): void {
-	if (addMeshShoulders(torso, id)) return;
+function addShoulders(torso: BasePart, id: string, fit?: LookFitOverride): void {
+	if (addMeshShoulders(torso, id, fit)) return;
 	const w = torso.Size.X;
 	const h = torso.Size.Y;
 	const d = torso.Size.Z;
@@ -398,7 +405,7 @@ function addWings(torso: BasePart, image: string, transparency: number): void {
 }
 
 /** Puts the look's gear on a lord model (R15 rig: Head and UpperTorso must exist). Empty slots and "none" add nothing. */
-export function applyLook(model: Model, look: LookMap, lordClass: LordClass): void {
+export function applyLook(model: Model, look: LookMap, lordClass: LordClass, fit?: LookFitOverride): void {
 	clearGear(model);
 	const head = model.FindFirstChild("Head") as BasePart | undefined;
 	const torso = model.FindFirstChild("UpperTorso") as BasePart | undefined;
@@ -406,11 +413,11 @@ export function applyLook(model: Model, look: LookMap, lordClass: LordClass): vo
 	const main = CLASS_MAIN[lordClass];
 
 	const helmet = wornIn(look, "helmet");
-	if (helmet !== undefined) addHelmet(head, helmet, main);
+	if (helmet !== undefined) addHelmet(head, helmet, main, fit?.id === helmet ? fit : undefined);
 	const chest = wornIn(look, "chest");
 	if (chest !== undefined) addChest(torso, chest, main);
 	const shoulder = wornIn(look, "shoulder");
-	if (shoulder !== undefined) addShoulders(torso, shoulder);
+	if (shoulder !== undefined) addShoulders(torso, shoulder, fit?.id === shoulder ? fit : undefined);
 	const cape = wornIn(look, "cape");
 	if (cape === "cape_brown") addCape(torso, "short", main, false);
 	else if (cape === "cape_red") addCape(torso, "long", main, false);

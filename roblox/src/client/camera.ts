@@ -141,7 +141,7 @@ export class FollowCamera {
 		ballZ: number,
 		attackDir: number,
 	): void {
-		if (game.Workspace.GetAttribute("ShowroomActive") === true) return;
+		if (game.Workspace.GetAttribute("ShowroomActive") === true || game.Workspace.GetAttribute("LookPreviewActive") === true) return;
 		const dir = attackDir < 0 ? -1 : 1;
 		let desiredEye: Vector3;
 		let desiredLook: Vector3;

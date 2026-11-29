@@ -80,7 +80,7 @@ RunService.RenderStepped.Connect((dt) => {
 	);
 	// Camera shake from combat effects (hits, roars, crashes); the showroom stage applies its own.
 	const cam = game.Workspace.CurrentCamera;
-	if (cam !== undefined && game.Workspace.GetAttribute("ShowroomActive") !== true) {
+	if (cam !== undefined && game.Workspace.GetAttribute("ShowroomActive") !== true && game.Workspace.GetAttribute("LookPreviewActive") !== true) {
 		const off = fx.shakeOffset(dt);
 		if (off.Magnitude > 0) cam.CFrame = cam.CFrame.add(off);
 	}

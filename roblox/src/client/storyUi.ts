@@ -35,6 +35,7 @@ import { lineupFor, type LineupSlot } from "shared/teamBuilder";
 import { nextRank, rankByTier, rankFor, xpToNext } from "shared/rank";
 import { unlockedBetween, type Slot } from "shared/cosmetics";
 import { renderLookPage, type LookActions } from "./lookUi";
+import { openLookPreview } from "./previewUi";
 import { setBgm } from "./bgm";
 import { ART, ART4, portraitFor, skillIconFor, SKILL_ICON, WEAPON_ICON } from "./artIds";
 import { artButton, artCard, CARD_ASPECT, picture, type ArtSkin } from "./artUi";
@@ -44,6 +45,8 @@ const Players = game.GetService("Players");
 const TweenService = game.GetService("TweenService");
 const Workspace = game.GetService("Workspace");
 const GuiService = game.GetService("GuiService");
+const RunService = game.GetService("RunService");
+const UserInputService = game.GetService("UserInputService");
 
 const BG = Color3.fromRGB(18, 20, 34);
 const PANEL = Color3.fromRGB(34, 38, 62);
@@ -626,6 +629,21 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 	const lordLabel = text(menuScreen, "", UDim2.fromScale(0.2, 0.08), UDim2.fromScale(0.655, 0.02));
 	picture(menuScreen, ART.icon_coin, UDim2.fromScale(0.045, 0.08), UDim2.fromScale(0.86, 0.02));
 	const menuCoin = text(menuScreen, "", UDim2.fromScale(0.08, 0.08), UDim2.fromScale(0.91, 0.02));
+	if (RunService.IsStudio()) {
+		let closePreview: (() => void) | undefined;
+		const togglePreview = (): void => {
+			if (closePreview !== undefined) {
+				closePreview();
+			} else if (menuScreen.Visible && gui.Enabled) {
+				closePreview = openLookPreview(playerGui, () => { closePreview = undefined; });
+			}
+		};
+		const preview = button(menuScreen, "試衣間（F8）", UDim2.fromScale(0.22, 0.07), UDim2.fromScale(0.39, 0.74), BG);
+		preview.Activated.Connect(togglePreview);
+		UserInputService.InputBegan.Connect((input, processed) => {
+			if (!processed && input.KeyCode === Enum.KeyCode.F8) togglePreview();
+		});
+	}
 
 	// ---------- first-time intro ----------
 	const introScreen = screen(0.05, BG);

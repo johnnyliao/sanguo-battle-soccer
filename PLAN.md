@@ -699,12 +699,16 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - 部件清單直接讀 cosmetics.ts（COSMETICS、Slot）；圖示用 artIds.PART_ICON，沒有圖示的顯示名稱。
 
 # Steps R3b-T
-- [ ] T1 轉台、鏡頭、主公模型（lord_<UserId> 範本，失敗就用通用範本）；開啟或關閉時隱藏或恢復其他 ScreenGui 和鏡頭 — files: previewUi.ts、主選單入口 — verify: build＋Studio 截圖
-- [ ] T2 右側 10 個部位分頁，列出全部部件＋「不穿」，點了馬上 applyLook＋重建 lookFx — verify: 截圖換 3 個部位
-- [ ] T3 拖曳旋轉、正面／側面／背面、縮放；「跑步」原地跑（看光軌）、「進場」「進球」播演出 — verify: 截圖
-- [ ] T4 流派切換、「階級 1～11 自動穿」（cosmetics.lookForTier）、「隨機搭配」 — verify: 截圖
-- [ ] T5 3D 對位滑桿：選到 LookMeshes 裡有模型的部件時，顯示 FitDepth、FitOffsetY 滑桿，即時重套；「複製數值」印到 Output — verify: 拖滑桿截圖前後
-- [ ] T6 全部驗收：Studio 截圖檢查清單、build 0 錯、vitest 821 全過
+- [x] T1 轉台、鏡頭、主公模型。Studio 確認主選單和 F8 都能開啟，F8 關閉後還原原本介面。暫時移走個人範本時，成功以趙雲 R15 預覽。
+- [x] T2 右側 10 部位有分頁與「不穿」。Studio 用滑鼠換過皮盔、皮護肩、皮甲，模型有更新。
+- [x] T3 Studio 驗證拖曳旋轉、正面／側面／背面、拉近、原地跑、進場金柱及進球金龍。
+- [x] T4 Studio 驗證流派切換、階級 1～11 套裝及隨機搭配。
+- [x] T5 Studio 驗證 3D 對位滑桿。皮護肩 FitDepth 從 1.20 調成 2.23 即時更新模型，可印出兩個數值，範本屬性不變。
+- [x] T6 試衣間截圖檢查通過。試穿四種 R15 樣本並記錄肩甲的貼合限制。Roblox 建置、check-locals 與 Vitest 821 項通過。
+
+## Lessons learned
+
+- 四款肩甲已在使用者的主公身上驗證。亮銀護肩在方塊與寬扁上身樣本沉入肩線，瘦長樣本露出部分甲片，模擬厚外套的加厚衣袖遮住大部分肩甲。下一次試做胸甲前，先用左右肩位置調間距並重驗。厚外套為測試替身，實際分層服裝仍需另外試穿。
 
 # Goal R3b-4 第 8 批肩甲
 
@@ -720,7 +724,8 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - [x] 接上 `roblox/src/client/rankGear.ts` 的肩甲模型與獅口粒子，記錄 `docs/art/README.md` 的匯入對照。`npm.cmd run build`（`roblox/`）與 `npx.cmd vitest run`（根目錄，821 項）通過。
 - [x] 在 Studio 生成並對位四款肩甲，放進 `ReplicatedStorage.LookMeshes`。主公試穿的正面、側面及背面截圖已通過檢查。
 - [x] 在 Studio 驗證肩甲縮放及焊接、混搭頭盔、切換、清除、缺模型時回退到暫代版，以及獅嘴噴氣。四款的網格與貼圖均成功載入。
-- [ ] 使用者在 Studio 按 Ctrl+S，將四款肩甲存進 `roblox/sanguo.rbxl`。
+- [x] 使用者在 Studio 按 Ctrl+S，四款肩甲已存進 `roblox/sanguo.rbxl`。
+- [ ] 複查時四款模型都在，獅頭模型缺少 `SteamVent`。已在 Studio 編輯模式補回並驗證可複製，待使用者再次儲存場景。
 
 ## Lessons learned
 
