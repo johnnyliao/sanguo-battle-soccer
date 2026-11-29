@@ -705,3 +705,23 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - [ ] T4 流派切換、「階級 1～11 自動穿」（cosmetics.lookForTier）、「隨機搭配」 — verify: 截圖
 - [ ] T5 3D 對位滑桿：選到 LookMeshes 裡有模型的部件時，顯示 FitDepth、FitOffsetY 滑桿，即時重套；「複製數值」印到 Output — verify: 拖滑桿截圖前後
 - [ ] T6 全部驗收：Studio 截圖檢查清單、build 0 錯、vitest 821 全過
+
+# Goal R3b-4 第 8 批肩甲
+
+讓主公能試穿皮護肩、亮銀護肩、獅頭噴氣護肩、金龍肩甲的 3D 模型。依本次交接先做肩甲。
+
+## Constraints
+
+- 只改 Roblox。沿用存檔部件 ID，模型放在本機場景的 `ReplicatedStorage.LookMeshes`。缺模型時沿用現有肩甲。
+- 視覺驗證使用 Studio MCP。場景由使用者存檔與發佈。
+
+## Steps
+
+- [x] 接上 `roblox/src/client/rankGear.ts` 的肩甲模型與獅口粒子，記錄 `docs/art/README.md` 的匯入對照。`npm.cmd run build`（`roblox/`）與 `npx.cmd vitest run`（根目錄，821 項）通過。
+- [x] 在 Studio 生成並對位四款肩甲，放進 `ReplicatedStorage.LookMeshes`。主公試穿的正面、側面及背面截圖已通過檢查。
+- [x] 在 Studio 驗證肩甲縮放及焊接、混搭頭盔、切換、清除、缺模型時回退到暫代版，以及獅嘴噴氣。四款的網格與貼圖均成功載入。
+- [ ] 使用者在 Studio 按 Ctrl+S，將四款肩甲存進 `roblox/sanguo.rbxl`。
+
+## Lessons learned
+
+- 肩甲交付檔名與現有部件 ID 不同，匯入 Studio 時要依對照改名。

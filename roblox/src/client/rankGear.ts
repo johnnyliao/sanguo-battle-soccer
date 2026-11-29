@@ -1,7 +1,8 @@
 // Lord cosmetic gear (R3b-2, 外觀部件拼裝): builds the parts a look picks (shared/cosmetics.ts) from plain Parts welded to
 // the lord model's R15 parts. Client only. Part sizes are taken from the model's own Head and UpperTorso, so applyLook
 // must run after makeAvatar has scaled the model. Every gear part is named "RankGear_…", massless and non-colliding; a
-// repeat call removes the old gear first. Helmets use the 3D meshes in ReplicatedStorage.LookMeshes when present (R3b-4), else plain Parts. The effect slots (beast, trail, orbit,
+// repeat call removes the old gear first. Helmets and shoulders use the 3D meshes in ReplicatedStorage.LookMeshes when
+// present (R3b-4), else plain Parts. The effect slots (beast, trail, orbit,
 // entrance, goal) are R3b-3 and are not built here.
 import type { LordClass } from "shared/game/data";
 import type { LookMap, Slot } from "shared/cosmetics";
@@ -130,6 +131,30 @@ function addHeadwear(head: BasePart, kind: string, metal: Color3, main: Color3):
 	}
 }
 
+function findGearTemplate(id: string): Model | undefined {
+	const template = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild(id);
+	return template?.IsA("Model") ? template : undefined;
+}
+
+/** Weld every mesh piece to the body at its fitted position, keeping the gear outside gameplay physics. */
+function mountGearModel(anchor: BasePart, model: Model): void {
+	const toAnchor = anchor.CFrame.Inverse();
+	for (const part of model.GetDescendants()) {
+		if (!part.IsA("BasePart")) continue;
+		part.Anchored = false;
+		part.CanCollide = false;
+		part.CanQuery = false;
+		part.CanTouch = false;
+		part.Massless = true;
+		const weld = new Instance("Weld");
+		weld.Part0 = anchor;
+		weld.Part1 = part;
+		weld.C0 = toAnchor.mul(part.CFrame);
+		weld.Parent = part;
+	}
+	model.Parent = anchor.Parent;
+}
+
 /**
  * 3D helmet from ReplicatedStorage.LookMeshes (AI-generated meshes saved in the place, named by cosmetic id, front = -Z).
  * Fit attributes on each template, tuned in Studio: FitDepth = helmet depth / head depth, FitOffsetY = centre height
@@ -137,9 +162,8 @@ function addHeadwear(head: BasePart, kind: string, metal: Color3, main: Color3):
  * = hide hair accessories while worn.
  */
 function addMeshHelmet(head: BasePart, id: string): boolean {
-	const folder = ReplicatedStorage.FindFirstChild("LookMeshes");
-	const tpl = folder?.FindFirstChild(id);
-	if (tpl === undefined || !tpl.IsA("Model")) return false;
+	const tpl = findGearTemplate(id);
+	if (tpl === undefined) return false;
 	const depth = tpl.GetAttribute("FitDepth");
 	const offsetY = tpl.GetAttribute("FitOffsetY");
 	if (!typeIs(depth, "number") || !typeIs(offsetY, "number")) return false;
@@ -152,20 +176,7 @@ function addMeshHelmet(head: BasePart, id: string): boolean {
 	const [, size] = m.GetBoundingBox();
 	m.ScaleTo((m.GetScale() * head.Size.Z * depth) / size.Z);
 	m.PivotTo(head.CFrame.mul(new CFrame(0, offsetY * head.Size.Y, 0)).mul(turn));
-	for (const d of m.GetDescendants()) {
-		if (!d.IsA("BasePart")) continue;
-		d.Anchored = false;
-		d.CanCollide = false;
-		d.CanQuery = false;
-		d.CanTouch = false;
-		d.Massless = true;
-		const weld = new Instance("Weld");
-		weld.Part0 = head;
-		weld.Part1 = d;
-		weld.C0 = head.CFrame.Inverse().mul(d.CFrame);
-		weld.Parent = d;
-	}
-	m.Parent = head.Parent;
+	mountGearModel(head, m);
 	if (tpl.GetAttribute("HideHair") === true && head.Parent !== undefined) hideHair(head.Parent);
 	return true;
 }
@@ -216,8 +227,71 @@ function addChest(torso: BasePart, id: string, main: Color3): void {
 	}
 }
 
-/** Shoulder guards: two balls on the torso's upper corners, in leather, silver or gold. */
+function addShoulderSteam(source: Attachment | BasePart): void {
+	const steam = new Instance("ParticleEmitter");
+	steam.Texture = "rbxasset://textures/particles/smoke_main.dds";
+	steam.Color = new ColorSequence(WHITE);
+	steam.Size = new NumberSequence(0.6);
+	steam.Transparency = new NumberSequence(0.5);
+	steam.Lifetime = new NumberRange(0.6, 1);
+	steam.Rate = 4;
+	steam.Speed = new NumberRange(1, 2);
+	steam.SpreadAngle = new Vector2(20, 20);
+	if (source.IsA("Attachment")) steam.EmissionDirection = Enum.NormalId.Front;
+	steam.Parent = source;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+	return typeIs(value, "number") && math.abs(value) < math.huge;
+}
+
+/** Depth projected onto the torso's -Z axis after the model has been put into its fitting orientation. */
+function shoulderModelDepth(model: Model): number {
+	let back = -math.huge;
+	let front = math.huge;
+	for (const part of model.GetDescendants()) {
+		if (!part.IsA("BasePart")) continue;
+		const frame = part.CFrame;
+		const size = part.Size;
+		const halfDepth = (math.abs(frame.RightVector.Z) * size.X + math.abs(frame.UpVector.Z) * size.Y + math.abs(frame.LookVector.Z) * size.Z) / 2;
+		back = math.max(back, frame.Position.Z + halfDepth);
+		front = math.min(front, frame.Position.Z - halfDepth);
+	}
+	return back - front;
+}
+
+/** One 3D model holds both guards, with the pivot between the shoulders. */
+function addMeshShoulders(torso: BasePart, id: string): boolean {
+	const template = findGearTemplate(id);
+	if (template === undefined || !template.Archivable) return false;
+	const depth = template.GetAttribute("FitDepth") ?? 1.2;
+	const offsetY = template.GetAttribute("FitOffsetY") ?? 0.38;
+	const rotX = template.GetAttribute("FitRotX") ?? 0;
+	if (!isFiniteNumber(depth) || depth <= 0 || !isFiniteNumber(offsetY) || !isFiniteNumber(rotX)) return false;
+	const turn = CFrame.Angles(math.rad(rotX), 0, 0);
+	const model = template.Clone();
+	model.Name = `${PREFIX}MeshShoulders`;
+	model.PivotTo(turn);
+	const modelDepth = shoulderModelDepth(model);
+	const scale = (model.GetScale() * torso.Size.Z * depth) / modelDepth;
+	const y = offsetY * torso.Size.Y;
+	if (!isFiniteNumber(modelDepth) || modelDepth <= 0 || !isFiniteNumber(scale) || scale <= 0 || !isFiniteNumber(y)) {
+		model.Destroy();
+		return false;
+	}
+	model.ScaleTo(scale);
+	model.PivotTo(torso.CFrame.mul(new CFrame(0, y, 0)).mul(turn));
+	if (id === "shoulder_lion") {
+		const vent = model.FindFirstChild("SteamVent", true);
+		if (vent?.IsA("Attachment") && vent.Parent?.IsA("BasePart")) addShoulderSteam(vent);
+	}
+	mountGearModel(torso, model);
+	return true;
+}
+
+/** Shoulder guards from LookMeshes, with simple parts available when a template is missing or invalid. */
 function addShoulders(torso: BasePart, id: string): void {
+	if (addMeshShoulders(torso, id)) return;
 	const w = torso.Size.X;
 	const h = torso.Size.Y;
 	const d = torso.Size.Z;
@@ -227,19 +301,7 @@ function addShoulders(torso: BasePart, id: string): void {
 	const size = id === "shoulder_dragon" ? h * 0.5 : h * 0.4;
 	for (const sign of [-1, 1]) {
 		const shoulder = addGear(torso, sign < 0 ? "ShoulderL" : "ShoulderR", Enum.PartType.Ball, new Vector3(w * 0.5, size, d * 0.7), new CFrame(sign * w * 0.5, h * 0.38, 0), metal);
-		if (id === "shoulder_lion" && sign > 0) {
-			// Lion shoulder puffs steam (one emitter is enough).
-			const steam = new Instance("ParticleEmitter");
-			steam.Texture = "rbxasset://textures/particles/smoke_main.dds";
-			steam.Color = new ColorSequence(Color3.fromRGB(255, 255, 255));
-			steam.Size = new NumberSequence(0.6);
-			steam.Transparency = new NumberSequence(0.5);
-			steam.Lifetime = new NumberRange(0.6, 1);
-			steam.Rate = 4;
-			steam.Speed = new NumberRange(1, 2);
-			steam.SpreadAngle = new Vector2(20, 20);
-			steam.Parent = shoulder;
-		}
+		if (id === "shoulder_lion" && sign > 0) addShoulderSteam(shoulder);
 	}
 }
 

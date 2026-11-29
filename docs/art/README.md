@@ -281,6 +281,22 @@
 - 正面朝 -Z（Roblox 的正前方）。
 - 每邊 4000 面以內，貼圖一張 1024×1024。
 
+**Studio 匯入**
+
+把左右肩甲包成一個 `Model`，樞紐放在兩肩之間，模型放進本機場景的 `ReplicatedStorage.LookMeshes`，依下表改名。
+
+| 交付檔名 | Studio 模型名稱 |
+|---|---|
+| `shoulder_pihujian` | `shoulder_leather` |
+| `shoulder_liangyin` | `shoulder_silver` |
+| `shoulder_shitou` | `shoulder_lion` |
+| `shoulder_jinlong` | `shoulder_dragon` |
+
+- `FitDepth` 控制整對肩甲的前後厚度。預設為上半身厚度的 1.2 倍，模型依此等比縮放。
+- `FitOffsetY` 控制樞紐往上移的距離，預設為上半身高度的 0.38 倍。
+- `FitRotX` 可選填，以度數微調前後傾角，預設為 0。
+- 獅頭款在一側獅嘴的零件下加 `Attachment`，命名 `SteamVent`，讓接點的本地 −Z 朝向嘴外。遊戲會從這裡出氣。
+
 ### 12-2　胸甲 8 種（3D 模型，最難）
 
 | 檔名 | 名稱 | 解鎖階級 | 造型重點 |
