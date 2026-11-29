@@ -30,7 +30,7 @@ function fitFor(id: string | undefined): Fit | undefined {
 	const offsetY = template.GetAttribute("FitOffsetY");
 	return {
 		id,
-		depth: typeIs(depth, "number") ? depth : 1.2,
+		depth: typeIs(depth, "number") ? depth : string.sub(id, 1, 6) === "chest_" ? 1.04 : 1.2,
 		offsetY: typeIs(offsetY, "number") ? offsetY : string.sub(id, 1, 9) === "shoulder_" ? 0.38 : 0,
 	};
 }

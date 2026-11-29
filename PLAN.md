@@ -725,8 +725,28 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - [x] 在 Studio 生成並對位四款肩甲，放進 `ReplicatedStorage.LookMeshes`。主公試穿的正面、側面及背面截圖已通過檢查。
 - [x] 在 Studio 驗證肩甲縮放及焊接、混搭頭盔、切換、清除、缺模型時回退到暫代版，以及獅嘴噴氣。四款的網格與貼圖均成功載入。
 - [x] 使用者在 Studio 按 Ctrl+S，四款肩甲已存進 `roblox/sanguo.rbxl`。
-- [ ] 複查時四款模型都在，獅頭模型缺少 `SteamVent`。已在 Studio 編輯模式補回並驗證可複製，待使用者再次儲存場景。
+- [x] 使用者再次存檔後，核對場景檔時間已更新，Studio 確認獅嘴 `SteamVent` 存在並可噴氣。
 
 ## Lessons learned
 
 - 肩甲交付檔名與現有部件 ID 不同，匯入 Studio 時要依對照改名。
+
+# Goal R3b-4 肩甲適配與胸甲原型
+
+改善不同 R15 體型的肩甲對位，再試做金甲一件，確認胸甲殼的穿戴方式。
+
+## Constraints
+
+- 只改 Roblox。沿用現有部件 ID、原來的暫代外觀和試衣間對位控制。
+- 胸甲先試一件。模型與角色分開匯入，Studio 截圖驗證後由使用者儲存場景。
+
+## Steps
+
+- [x] `roblox/src/client/rankGear.ts` 依左右上臂靜止肩位各自對位。Studio 確認四種測試體型都看得到肩甲，缺肩接點仍可穿，獅嘴仍會噴氣。Roblox 建置、check-locals、Vitest 821 項通過。
+- [x] 試做金甲前後網格，接上 `LookMeshes.chest_gold` 和試衣間對位，補上 `docs/art/README.md` 匯入方式。Studio 已看過方塊、瘦長、寬肩樣本的正背及跑步姿勢，在玩家主公上混搭獅頭肩甲。
+- [ ] 使用者在 Studio 按 Ctrl+S，將金甲模型存進 `roblox/sanguo.rbxl`。
+
+## Lessons learned
+
+- 肩關節接點落在上臂內側，光對準關節仍會被上臂遮擋。以靜止的上臂肩飾接點對位，能保留武打動畫所需的活動空間。
+- 金甲原型以兩張分開的甲片生成。整套生成時容易多出肩甲和下襬。模擬厚外套在預設 FitDepth 1.04 會遮住金甲，把深度調到 1.52 後可看到前甲。實際分層服裝仍需另外驗證。

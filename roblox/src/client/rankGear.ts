@@ -199,8 +199,41 @@ function addHelmet(head: BasePart, id: string, main: Color3, fit?: LookFitOverri
 	else if (id === "helmet_dragon") addHeadwear(head, "dragon", METAL_GOLD, main);
 }
 
+/** Fit the two chest shells independently to the width, height and depth of UpperTorso. */
+function addMeshChest(torso: BasePart, id: string, fit?: LookFitOverride): boolean {
+	const template = findGearTemplate(id);
+	if (template === undefined || !template.Archivable) return false;
+	const depth = fit?.depth ?? template.GetAttribute("FitDepth") ?? 1.04;
+	const offsetY = fit?.offsetY ?? template.GetAttribute("FitOffsetY") ?? 0;
+	if (!isFiniteNumber(depth) || depth <= 0 || !isFiniteNumber(offsetY)) return false;
+
+	const model = template.Clone();
+	const front = model.FindFirstChild("Front", true);
+	const back = model.FindFirstChild("Back", true);
+	const parts = model.GetDescendants().filter((part) => part.IsA("BasePart"));
+	if (!front?.IsA("MeshPart") || !back?.IsA("MeshPart") || parts.size() !== 2) {
+		model.Destroy();
+		return false;
+	}
+	model.Name = `${PREFIX}MeshChest`;
+	model.PivotTo(CFrame.identity);
+	const [, size] = model.GetBoundingBox();
+	const scale = new Vector3((torso.Size.X * 0.98) / size.X, (torso.Size.Y * 0.92) / size.Y, torso.Size.Z);
+	const clearance = (torso.Size.Z * depth) / 2;
+	for (const [panel, sign] of [[front, -1], [back, 1]] as const) {
+		const position = panel.Position.mul(scale);
+		const rotation = panel.CFrame.Rotation;
+		panel.Size = panel.Size.mul(scale);
+		const center = new Vector3(position.X, position.Y + offsetY * torso.Size.Y, sign * (clearance + panel.Size.Z / 2));
+		panel.CFrame = torso.CFrame.mul(new CFrame(center)).mul(rotation);
+	}
+	mountGearModel(torso, model);
+	return true;
+}
+
 /** Chest plate on the front (-Z) of the torso. Cloth rags are a soft class-coloured panel. */
-function addChest(torso: BasePart, id: string, main: Color3): void {
+function addChest(torso: BasePart, id: string, main: Color3, fit?: LookFitOverride): void {
+	if (addMeshChest(torso, id, fit)) return;
 	const w = torso.Size.X;
 	const h = torso.Size.Y;
 	const d = torso.Size.Z;
@@ -471,7 +504,7 @@ export function applyLook(model: Model, look: LookMap, lordClass: LordClass, fit
 	const helmet = wornIn(look, "helmet");
 	if (helmet !== undefined) addHelmet(head, helmet, main, fit?.id === helmet ? fit : undefined);
 	const chest = wornIn(look, "chest");
-	if (chest !== undefined) addChest(torso, chest, main);
+	if (chest !== undefined) addChest(torso, chest, main, fit?.id === chest ? fit : undefined);
 	const shoulder = wornIn(look, "shoulder");
 	if (shoulder !== undefined) addShoulders(torso, shoulder, fit?.id === shoulder ? fit : undefined);
 	const cape = wornIn(look, "cape");
