@@ -687,3 +687,21 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - roblox/sanguo.rbxl 本機有修改但未提交（是否含 5 個小兵模型待確認）。
 - 下一步：等使用者回饋卡片／鏡頭 → R3 P3 大招通用化。
 - 背後視角目前固定朝敵方球門、不能自轉鏡頭；使用者覺得需要再加。
+
+# Goal R3b-T 外觀試衣間（開發用，2026-11-29 定案）
+只在 Studio 試玩時出現的預覽畫面：主公站在轉台上，45 個外觀部件可以自由換穿、轉角度看、播特效，並能即時調整 3D 模型的對位數值。
+
+# Constraints / decisions
+- 只做開發版：RunService.IsStudio() 才顯示入口（主選單「🔧 試衣間」按鈕＋F8）。程式要寫成之後能改成玩家版（營帳試穿未解鎖部件）。
+- 只改 client，新檔 roblox/src/client/previewUi.ts。伺服器、存檔都不動；試穿不寫回存檔。
+- 沿用 avatars.makeAvatar / drawAvatar、rankGear.applyLook、lookFx.createLookFx（每幀呼叫 frame(dt, foot, facing)）。
+- 轉台放在場景遠處的獨立位置，用 Scriptable 鏡頭（BindToRenderStep 優先序要高於 camera.ts）。不用 ViewportFrame：它不顯示粒子、BillboardGui、SurfaceGui。
+- 部件清單直接讀 cosmetics.ts（COSMETICS、Slot）；圖示用 artIds.PART_ICON，沒有圖示的顯示名稱。
+
+# Steps R3b-T
+- [ ] T1 轉台、鏡頭、主公模型（lord_<UserId> 範本，失敗就用通用範本）；開啟或關閉時隱藏或恢復其他 ScreenGui 和鏡頭 — files: previewUi.ts、主選單入口 — verify: build＋Studio 截圖
+- [ ] T2 右側 10 個部位分頁，列出全部部件＋「不穿」，點了馬上 applyLook＋重建 lookFx — verify: 截圖換 3 個部位
+- [ ] T3 拖曳旋轉、正面／側面／背面、縮放；「跑步」原地跑（看光軌）、「進場」「進球」播演出 — verify: 截圖
+- [ ] T4 流派切換、「階級 1～11 自動穿」（cosmetics.lookForTier）、「隨機搭配」 — verify: 截圖
+- [ ] T5 3D 對位滑桿：選到 LookMeshes 裡有模型的部件時，顯示 FitDepth、FitOffsetY 滑桿，即時重套；「複製數值」印到 Output — verify: 拖滑桿截圖前後
+- [ ] T6 全部驗收：Studio 截圖檢查清單、build 0 錯、vitest 821 全過
