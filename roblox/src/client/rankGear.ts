@@ -267,12 +267,63 @@ function shoulderModelDepth(model: Model): number {
 	return back - front;
 }
 
+const SHOULDER_OFFSET_Y = 0.38;
+
+/** The top of each upper arm in the torso's coordinates at rest. */
+function shoulderAnchors(torso: BasePart): Map<number, Vector3> {
+	const anchors = new Map<number, Vector3>();
+	for (const side of ["Left", "Right"]) {
+		const joint = torso.FindFirstChild(`${side}ShoulderRigAttachment`);
+		if (!joint?.IsA("Attachment")) continue;
+		const sign = math.sign(joint.Position.X);
+		const arm = torso.Parent?.FindFirstChild(`${side}UpperArm`);
+		const armJoint = arm?.FindFirstChild(joint.Name);
+		const top = arm?.FindFirstChild(`${side}ShoulderAttachment`);
+		if (arm?.IsA("BasePart") && armJoint?.IsA("Attachment")) {
+			const armToTorso = joint.CFrame.mul(armJoint.CFrame.Inverse());
+			anchors.set(sign, armToTorso.PointToWorldSpace(top?.IsA("Attachment") ? top.Position : new Vector3(0, arm.Size.Y / 2, 0)));
+		} else {
+			anchors.set(sign, joint.Position.add(new Vector3(sign * torso.Size.X * 0.2, torso.Size.Y * 0.12, 0)));
+		}
+	}
+	return anchors;
+}
+
+function alignMeshShoulders(torso: BasePart, model: Model, depth: number, offsetY: number): boolean {
+	const guards = new Map<number, { group: Model | BasePart; center: Vector3 }>();
+	for (const group of model.GetChildren()) {
+		let center: Vector3;
+		if (group.IsA("BasePart")) center = group.Position;
+		else if (group.IsA("Model") && group.FindFirstChildWhichIsA("BasePart", true) !== undefined) {
+			const [box] = group.GetBoundingBox();
+			center = box.Position;
+		} else continue;
+		center = torso.CFrame.PointToObjectSpace(center);
+		const sign = math.sign(center.X);
+		if (sign === 0 || guards.has(sign)) return false;
+		guards.set(sign, { group, center });
+	}
+	if (guards.size() !== 2) return false;
+
+	const anchors = shoulderAnchors(torso);
+	const lift = depth * 0.12 + (offsetY - SHOULDER_OFFSET_Y) * torso.Size.Y;
+	for (const [sign, { group, center }] of guards) {
+		const anchor = anchors.get(sign) ?? new Vector3(sign * torso.Size.X * 0.7, torso.Size.Y * 0.48, 0);
+		const x = anchor.X + sign * depth * 0.03;
+		const y = anchor.Y + lift;
+		// Move the entire guard in torso axes while keeping its authored depth.
+		const translation = torso.CFrame.VectorToWorldSpace(new Vector3(x - center.X, y - center.Y, 0));
+		group.PivotTo(new CFrame(translation).mul(group.GetPivot()));
+	}
+	return true;
+}
+
 /** One 3D model holds both guards, with the pivot between the shoulders. */
 function addMeshShoulders(torso: BasePart, id: string, fit?: LookFitOverride): boolean {
 	const template = findGearTemplate(id);
 	if (template === undefined || !template.Archivable) return false;
 	const depth = fit?.depth ?? template.GetAttribute("FitDepth") ?? 1.2;
-	const offsetY = fit?.offsetY ?? template.GetAttribute("FitOffsetY") ?? 0.38;
+	const offsetY = fit?.offsetY ?? template.GetAttribute("FitOffsetY") ?? SHOULDER_OFFSET_Y;
 	const rotX = template.GetAttribute("FitRotX") ?? 0;
 	if (!isFiniteNumber(depth) || depth <= 0 || !isFiniteNumber(offsetY) || !isFiniteNumber(rotX)) return false;
 	const turn = CFrame.Angles(math.rad(rotX), 0, 0);
@@ -280,14 +331,19 @@ function addMeshShoulders(torso: BasePart, id: string, fit?: LookFitOverride): b
 	model.Name = `${PREFIX}MeshShoulders`;
 	model.PivotTo(turn);
 	const modelDepth = shoulderModelDepth(model);
-	const scale = (model.GetScale() * torso.Size.Z * depth) / modelDepth;
-	const y = offsetY * torso.Size.Y;
-	if (!isFiniteNumber(modelDepth) || modelDepth <= 0 || !isFiniteNumber(scale) || scale <= 0 || !isFiniteNumber(y)) {
+	const fittedDepth = torso.Size.Z * depth;
+	const scale = (model.GetScale() * fittedDepth) / modelDepth;
+	if (!isFiniteNumber(modelDepth) || modelDepth <= 0 || !isFiniteNumber(scale) || scale <= 0
+		|| !isFiniteNumber(offsetY * torso.Size.Y)) {
 		model.Destroy();
 		return false;
 	}
 	model.ScaleTo(scale);
-	model.PivotTo(torso.CFrame.mul(new CFrame(0, y, 0)).mul(turn));
+	model.PivotTo(torso.CFrame.mul(turn));
+	if (!alignMeshShoulders(torso, model, fittedDepth, offsetY)) {
+		model.Destroy();
+		return false;
+	}
 	if (id === "shoulder_lion") {
 		const vent = model.FindFirstChild("SteamVent", true);
 		if (vent?.IsA("Attachment") && vent.Parent?.IsA("BasePart")) addShoulderSteam(vent);
