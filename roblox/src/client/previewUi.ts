@@ -81,6 +81,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	let lordClass: LordClass = LORD_CLASSES[0];
 	let look = lookForTier(tier);
 	let fit: Fit | undefined;
+	let inferno = false;
 	let running = false;
 	let pointer: InputObject | undefined;
 	let drag: ((x: number) => void) | undefined;
@@ -119,7 +120,17 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	});
 
 	const titleBar = frame(gui, UDim2.fromScale(0.65, 0.08), UDim2.fromScale(0, 0), PANEL, 0.1);
-	text(titleBar, "外觀試衣間", UDim2.fromScale(0.27, 0.66), UDim2.fromScale(0.02, 0.15)).TextColor3 = GOLD;
+	const title = text(titleBar, "外觀試衣間", UDim2.fromScale(0.27, 0.66), UDim2.fromScale(0.02, 0.15));
+	title.TextColor3 = GOLD;
+	const infernoButton = action(titleBar, "烈火戰神", UDim2.fromScale(0.24, 0.66), UDim2.fromScale(0.38, 0.15), () => {
+		pointer = undefined;
+		drag = undefined;
+		inferno = !inferno;
+		stage.setInferno(inferno);
+		refreshMode();
+	});
+	infernoButton.Name = "InfernoPreset";
+	infernoButton.TextColor3 = GOLD;
 	action(titleBar, "離開（F8）", UDim2.fromScale(0.19, 0.66), UDim2.fromScale(0.79, 0.15), close);
 
 	const controls = frame(gui, UDim2.fromScale(0.65, 0.12), UDim2.fromScale(0, 0.88), PANEL, 0.1);
@@ -135,8 +146,8 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		stage.setRunning(running);
 		run.Text = running ? "停下" : "跑步";
 	});
-	const entrance = control(6, "進場", () => { if (look.entrance !== undefined) stage.play("entrance"); });
-	const goal = control(7, "進球", () => { if (look.goal !== undefined) stage.play("goal"); });
+	const entrance = control(6, "進場", () => { if (inferno || look.entrance !== undefined) stage.play("entrance"); });
+	const goal = control(7, "進球", () => { if (inferno || look.goal !== undefined) stage.play("goal"); });
 	text(controls, "拖曳旋轉 · 滾輪縮放", UDim2.fromScale(0.98, 0.26), UDim2.fromScale(0.01, 0.68));
 
 	const sidebar = frame(gui, UDim2.fromScale(0.34, 1), UDim2.fromScale(0.66, 0), PANEL, 0.03);
@@ -222,9 +233,21 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 
 	function refreshLook(): void {
 		LORD_CLASSES.forEach((cls, index) => classButtons[index].BackgroundColor3 = lordClass === cls ? SELECTED : BUTTON);
-		entrance.BackgroundTransparency = look.entrance === undefined ? 0.65 : 0.15;
-		goal.BackgroundTransparency = look.goal === undefined ? 0.65 : 0.15;
+		refreshMode();
 		stage.setLook(look, lordClass, fit !== undefined ? { ...fit } : undefined);
+	}
+
+	function refreshMode(): void {
+		const width = inferno ? 1 : 0.65;
+		sidebar.Visible = !inferno;
+		titleBar.Size = UDim2.fromScale(width, 0.08);
+		controls.Size = UDim2.fromScale(width, 0.12);
+		dragArea.Size = UDim2.fromScale(inferno ? 1 : 0.66, 0.8);
+		title.Text = inferno ? "烈火戰神" : "外觀試衣間";
+		infernoButton.Text = inferno ? "返回原搭配" : "烈火戰神";
+		infernoButton.BackgroundColor3 = inferno ? SELECTED : BUTTON;
+		entrance.BackgroundTransparency = inferno || look.entrance !== undefined ? 0.15 : 0.65;
+		goal.BackgroundTransparency = inferno || look.goal !== undefined ? 0.15 : 0.65;
 	}
 
 	function refreshParts(resetScroll: boolean): void {

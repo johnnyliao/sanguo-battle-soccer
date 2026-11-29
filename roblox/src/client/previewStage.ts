@@ -2,9 +2,12 @@ import type { LookMap } from "shared/cosmetics";
 import type { LordClass } from "shared/game/data";
 import { drawAvatar, makeAvatar, type AvatarView } from "./avatars";
 import { shakeOffset } from "./fx";
+import { equipInfernoArmor } from "./infernoArmor";
+import { createInfernoPreviewFx } from "./infernoPreviewFx";
 import { createLookFx, type LookFx } from "./lookFx";
 import { applyLook } from "./rankGear";
 
+const Lighting = game.GetService("Lighting");
 const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
@@ -23,12 +26,93 @@ type Fit = { id: string; depth: number; offsetY: number };
 
 export interface PreviewStage {
 	setLook(look: LookMap, lordClass: LordClass, fit?: Fit): void;
+	setInferno(active: boolean): void;
 	setView(view: View): void;
 	rotate(deltaX: number): void;
 	zoom(delta: number): void;
 	setRunning(running: boolean): void;
 	play(effect: Effect): void;
 	destroy(): void;
+}
+
+/** Changes only the preview clone's underclothes and hides its existing props. */
+function applyInfernoBase(avatar: Model): () => void {
+	const restore: (() => void)[] = [];
+	const weapon = avatar.FindFirstChild("Weapon");
+	for (const child of avatar.GetDescendants()) {
+		const attached = (weapon !== undefined && (child === weapon || child.IsDescendantOf(weapon)))
+			|| child.FindFirstAncestorWhichIsA("Accoutrement") !== undefined;
+		if (attached && (child.IsA("ParticleEmitter") || child.IsA("Trail") || child.IsA("Beam")
+			|| child.IsA("Light") || child.IsA("SurfaceGui") || child.IsA("BillboardGui"))) {
+			const enabled = child.Enabled;
+			child.Enabled = false;
+			restore.push(() => { child.Enabled = enabled; });
+		} else if (attached && child.IsA("Decal")) {
+			const transparency = child.Transparency;
+			child.Transparency = 1;
+			restore.push(() => { child.Transparency = transparency; });
+		} else if (child.IsA("Shirt")) {
+			const template = child.ShirtTemplate;
+			child.ShirtTemplate = "";
+			restore.push(() => { child.ShirtTemplate = template; });
+		} else if (child.IsA("Pants")) {
+			const template = child.PantsTemplate;
+			child.PantsTemplate = "";
+			restore.push(() => { child.PantsTemplate = template; });
+		} else if (child.IsA("ShirtGraphic")) {
+			const graphic = child.Graphic;
+			child.Graphic = "";
+			restore.push(() => { child.Graphic = graphic; });
+		} else if (child.IsA("BasePart")) {
+			if (attached) {
+				const transparency = child.LocalTransparencyModifier;
+				child.LocalTransparencyModifier = 1;
+				restore.push(() => { child.LocalTransparencyModifier = transparency; });
+			} else if (child.Parent === avatar && child.Name !== "Head" && child.Name !== "HumanoidRootPart") {
+				// Black-iron under-suit so gaps between armour plates read as armour, not bare skin.
+				const color = child.Color;
+				const material = child.Material;
+				const hand = child.Name === "LeftHand" || child.Name === "RightHand";
+				child.Color = hand ? Color3.fromRGB(18, 16, 18) : Color3.fromRGB(72, 18, 16);
+				child.Material = Enum.Material.Metal;
+				restore.push(() => { child.Color = color; child.Material = material; });
+			}
+		}
+	}
+	// Hide hair, hats and other accessories (the weapon stays visible).
+	for (const child of avatar.GetChildren()) {
+		if (!child.IsA("Accoutrement") || child === weapon) continue;
+		const handle = child.FindFirstChild("Handle");
+		if (handle !== undefined && handle.IsA("BasePart")) {
+			const transparency = handle.Transparency;
+			handle.Transparency = 1;
+			restore.push(() => { handle.Transparency = transparency; });
+		}
+	}
+	// Warm, low-key stage light so the red armour reads as lava instead of pink plastic.
+	const stage = avatar.Parent;
+	for (const [name, brightness, color] of [
+		["KeyLight", 1.1, Color3.fromRGB(255, 170, 120)],
+		["FillLight", 0.5, Color3.fromRGB(120, 60, 60)],
+		["RimLight", 2.2, Color3.fromRGB(255, 120, 40)],
+	] as const) {
+		const host = stage?.FindFirstChild(name);
+		const light = host?.FindFirstChild("PointLight");
+		if (light !== undefined && light.IsA("PointLight")) {
+			const previous = light.Brightness;
+			const previousColor = light.Color;
+			light.Brightness = brightness;
+			light.Color = color;
+			restore.push(() => { light.Brightness = previous; light.Color = previousColor; });
+		}
+	}
+	const Lighting = game.GetService("Lighting");
+	const ambient = Lighting.Ambient;
+	const outdoor = Lighting.OutdoorAmbient;
+	Lighting.Ambient = Color3.fromRGB(70, 50, 50);
+	Lighting.OutdoorAmbient = Color3.fromRGB(70, 50, 50);
+	restore.push(() => { Lighting.Ambient = ambient; Lighting.OutdoorAmbient = outdoor; });
+	return () => restore.forEach((restoreProperty) => restoreProperty());
 }
 
 function isRig(instance: Instance | undefined): instance is Model {
@@ -67,34 +151,39 @@ function createSet(): Folder {
 	const flat = CFrame.Angles(0, 0, math.pi / 2);
 	const disc = (name: string, y: number, thickness: number, diameter: number, color: Color3) =>
 		part(folder, name, Enum.PartType.Cylinder, new CFrame(CENTER.add(new Vector3(0, y, 0))).mul(flat), new Vector3(thickness, diameter, diameter), color);
-	disc("Floor", -2.25, 1, 130, Color3.fromRGB(22, 23, 39));
-	disc("TurntableBase", -1.15, 1.7, 13, Color3.fromRGB(44, 42, 65));
-	disc("TurntableTrim", -0.32, 0.3, 13.2, Color3.fromRGB(215, 156, 76)).Material = Enum.Material.Metal;
-	disc("TurntableTop", -0.14, 0.28, 12.6, Color3.fromRGB(79, 71, 96));
+	disc("Floor", -2.25, 1, 130, Color3.fromRGB(30, 31, 35)).Material = Enum.Material.Fabric;
+	disc("TurntableBase", -1.15, 1.7, 13, Color3.fromRGB(44, 46, 51)).Material = Enum.Material.Concrete;
+	disc("TurntableTrim", -0.32, 0.3, 13.2, Color3.fromRGB(96, 85, 69)).Material = Enum.Material.Metal;
+	disc("TurntableTop", -0.14, 0.28, 12.6, Color3.fromRGB(71, 73, 77)).Material = Enum.Material.Fabric;
 
 	const backdropTarget = CENTER.add(new Vector3(0, 19, 0));
 	for (let i = 0; i < 12; i++) {
 		const angle = (i / 12) * 2 * math.pi;
 		const pos = backdropTarget.add(new Vector3(math.cos(angle) * 55, 0, math.sin(angle) * 55));
-		part(folder, "Backdrop", Enum.PartType.Block, CFrame.lookAt(pos, backdropTarget), new Vector3(30, 46, 1), Color3.fromRGB(38, 39, 63));
+		const panel = part(folder, "Backdrop", Enum.PartType.Block, CFrame.lookAt(pos, backdropTarget), new Vector3(30, 46, 1), Color3.fromRGB(45, 46, 50));
+		panel.Material = Enum.Material.Fabric;
 	}
-	for (const [offset, color] of [
-		[new Vector3(-8, 11, -10), Color3.fromRGB(255, 230, 199)],
-		[new Vector3(8, 9, 10), Color3.fromRGB(199, 212, 255)],
+	for (const [name, offset, brightness, range, color] of [
+		["KeyLight", new Vector3(-8, 11, -10), 1.05, 24, Color3.fromRGB(255, 250, 243)],
+		["FillLight", new Vector3(10, 6, -4), 0.5, 22, Color3.fromRGB(246, 250, 255)],
+		["RimLight", new Vector3(3, 10, 10), 0.85, 23, Color3.fromRGB(240, 246, 255)],
 	] as const) {
-		const host = part(folder, "LightHost", Enum.PartType.Block, new CFrame(CENTER.add(offset)), Vector3.one, color);
+		const host = part(folder, name, Enum.PartType.Block, new CFrame(CENTER.add(offset)), Vector3.one, color);
 		host.Transparency = 1;
 		const light = new Instance("PointLight");
 		light.Color = color;
-		light.Brightness = 2;
-		light.Range = 25;
+		light.Brightness = brightness;
+		light.Range = range;
 		light.Parent = host;
 	}
 	folder.Parent = Workspace;
 	return folder;
 }
 
+let closeActiveStage: (() => void) | undefined;
+
 export function createPreviewStage(): PreviewStage {
+	closeActiveStage?.();
 	const player = Players.LocalPlayer;
 	const charId = `lord_${player.UserId}`;
 	const folder = createSet();
@@ -105,6 +194,10 @@ export function createPreviewStage(): PreviewStage {
 	let avatar: AvatarView | undefined;
 	let fxModel: Model | undefined;
 	let lookFx: LookFx | undefined;
+	let inferno = false;
+	let infernoGear: Folder | undefined;
+	let infernoFx: ReturnType<typeof createInfernoPreviewFx> | undefined;
+	let restoreBase: (() => void) | undefined;
 	let look: LookMap = {};
 	let lordClass: LordClass | undefined;
 	let fit: Fit | undefined;
@@ -114,20 +207,106 @@ export function createPreviewStage(): PreviewStage {
 	let elapsed = 0;
 	let azimuth = 0;
 	let distance = 21;
+	const savedBrightness = Lighting.Brightness;
+	const savedExposure = Lighting.ExposureCompensation;
+	const savedAmbient = Lighting.Ambient;
+	const savedOutdoorAmbient = Lighting.OutdoorAmbient;
+	const savedDiffuse = Lighting.EnvironmentDiffuseScale;
+	const savedSpecular = Lighting.EnvironmentSpecularScale;
+	const savedEffects = new Map<PostEffect, boolean>();
+	const lightingConnections: RBXScriptConnection[] = [];
+
+	function disablePostEffect(child: Instance): void {
+		if (destroyed) return;
+		if (!child.IsA("BloomEffect") && !child.IsA("ColorCorrectionEffect") && !child.IsA("SunRaysEffect") && !child.IsA("DepthOfFieldEffect")) return;
+		if (!savedEffects.has(child)) savedEffects.set(child, child.Enabled);
+		child.Enabled = false;
+	}
+
+	function watchEffects(parent: Instance): void {
+		lightingConnections.push(parent.ChildAdded.Connect(disablePostEffect));
+		parent.GetChildren().forEach(disablePostEffect);
+	}
+
+	function clearInferno(): void {
+		infernoFx?.destroy();
+		infernoFx = undefined;
+		infernoGear?.Destroy();
+		infernoGear = undefined;
+		restoreBase?.();
+		restoreBase = undefined;
+	}
+
+	function destroy(): void {
+		if (destroyed) return;
+		destroyed = true;
+		closeActiveStage = undefined;
+		RunService.UnbindFromRenderStep(STEP);
+		for (const connection of lightingConnections) connection.Disconnect();
+		Lighting.Brightness = savedBrightness;
+		Lighting.ExposureCompensation = savedExposure;
+		Lighting.Ambient = savedAmbient;
+		Lighting.OutdoorAmbient = savedOutdoorAmbient;
+		Lighting.EnvironmentDiffuseScale = savedDiffuse;
+		Lighting.EnvironmentSpecularScale = savedSpecular;
+		for (const [effect, enabled] of savedEffects) effect.Enabled = enabled;
+		Workspace.SetAttribute(ACTIVE, previousActive);
+		for (const [camera, saved] of cameras) {
+			if (camera.Parent === undefined) continue;
+			camera.FieldOfView = saved.fov;
+			camera.CFrame = saved.pose;
+			camera.Focus = saved.focus;
+			camera.CameraType = saved.type;
+		}
+		for (const banner of bannerInstances) banner.Destroy();
+		clearInferno();
+		folder.Destroy();
+		avatar = undefined;
+		lookFx = undefined;
+	}
 
 	function refreshLook(): void {
-		if (avatar === undefined || lordClass === undefined) return;
+		if (destroyed || avatar === undefined) return;
+		if (inferno) {
+			if (infernoGear !== undefined || lordClass === undefined) return;
+			fxModel?.Destroy();
+			fxModel = undefined;
+			lookFx = undefined;
+			for (const banner of bannerInstances) banner.Destroy();
+			bannerInstances.clear();
+			applyLook(avatar.model, {}, lordClass);
+			restoreBase = applyInfernoBase(avatar.model);
+			const gear = new Instance("Folder");
+			gear.Name = "InfernoArmor";
+			gear.Parent = avatar.model;
+			infernoGear = gear;
+			equipInfernoArmor(avatar.model, gear);
+			infernoFx = createInfernoPreviewFx(avatar.model, gear, folder);
+			infernoFx.frame(0, CENTER, FACING, running);
+			return;
+		}
+		clearInferno();
+		if (lordClass === undefined) return;
 		applyLook(avatar.model, look, lordClass, fit);
 		fxModel?.Destroy();
 		fxModel = new Instance("Model");
 		fxModel.Name = "LookPreviewEffects";
 		fxModel.Parent = folder;
-		lookFx = createLookFx(fxModel, look, lordClass, true, player.DisplayName, LORD_HEIGHT);
+		const head = avatar.model.FindFirstChild("Head");
+		const height = head?.IsA("BasePart")
+			? avatar.footOffset + head.Position.Y - avatar.root.Position.Y + head.Size.Y / 2
+			: LORD_HEIGHT;
+		lookFx = createLookFx(fxModel, look, lordClass, true, player.DisplayName, height);
 		lookFx.frame(0, CENTER, FACING);
 	}
 
 	function playEffect(effect: Effect): void {
 		if (destroyed) return;
+		if (infernoFx !== undefined) {
+			if (effect === "entrance") infernoFx.entrance();
+			else infernoFx.goal();
+			return;
+		}
 		if (lookFx === undefined) {
 			pending = effect;
 			return;
@@ -156,20 +335,44 @@ export function createPreviewStage(): PreviewStage {
 		// Sweep the existing trail emitters behind the runner so Roblox can draw a trail from their motion.
 		const trailFoot = running ? CENTER.sub(FACING.mul(0.95 + 0.75 * math.sin(elapsed * 9))) : CENTER;
 		lookFx?.frame(dt, trailFoot, FACING);
+		infernoFx?.frame(dt, CENTER, FACING, running);
 
 		const camera = Workspace.CurrentCamera;
 		if (camera === undefined) return;
-		if (!cameras.has(camera)) cameras.set(camera, { type: camera.CameraType, pose: camera.CFrame, focus: camera.Focus, fov: camera.FieldOfView });
-		const focus = CENTER.add(new Vector3(0, 4.5, 0));
-		const eye = focus.add(new Vector3(-math.sin(azimuth) * distance, distance * 0.18, -math.cos(azimuth) * distance));
+		if (!cameras.has(camera)) {
+			cameras.set(camera, { type: camera.CameraType, pose: camera.CFrame, focus: camera.Focus, fov: camera.FieldOfView });
+			watchEffects(camera);
+		}
+		const hasBeast = look.beast !== undefined && look.beast !== "none";
+		const cameraDistance = distance + (inferno ? 0.25 : hasBeast ? 2 : 0);
+		const focus = CENTER.add(new Vector3(0, inferno ? 5.35 : hasBeast ? 5.6 : 4.5, 0));
+		const eye = focus.add(new Vector3(-math.sin(azimuth) * cameraDistance, cameraDistance * 0.18, -math.cos(azimuth) * cameraDistance));
 		const cameraPose = CFrame.lookAt(eye, focus);
 		const aspect = camera.ViewportSize.X / math.max(1, camera.ViewportSize.Y);
-		const offset = cameraPose.RightVector.mul(distance * math.tan(math.rad(FOV / 2)) * aspect * 0.32);
+		const offset = cameraPose.RightVector.mul(inferno ? 0 : cameraDistance * math.tan(math.rad(FOV / 2)) * aspect * 0.32);
 		camera.CameraType = Enum.CameraType.Scriptable;
 		camera.FieldOfView = FOV;
 		camera.CFrame = cameraPose.add(offset).add(shakeOffset(dt));
 		camera.Focus = new CFrame(focus);
 	});
+
+	closeActiveStage = destroy;
+	lightingConnections.push(folder.AncestryChanged.Connect(() => {
+		if (!folder.IsDescendantOf(Workspace)) destroy();
+	}));
+	const [lightingReady, lightingError] = pcall(() => {
+		Lighting.Brightness = 0;
+		Lighting.ExposureCompensation = -0.25;
+		Lighting.Ambient = Color3.fromRGB(112, 112, 112);
+		Lighting.OutdoorAmbient = Lighting.Ambient;
+		Lighting.EnvironmentDiffuseScale = 0;
+		Lighting.EnvironmentSpecularScale = 0.25;
+		watchEffects(Lighting);
+	});
+	if (!lightingReady) {
+		destroy();
+		error(lightingError);
+	}
 
 	task.spawn(() => {
 		let template = findTemplate(charId);
@@ -204,6 +407,12 @@ export function createPreviewStage(): PreviewStage {
 			fit = nextFit;
 			refreshLook();
 		},
+		setInferno(active) {
+			if (destroyed || active === inferno) return;
+			inferno = active;
+			pending = undefined;
+			refreshLook();
+		},
 		setView(view) {
 			azimuth = VIEW_ANGLE[view];
 		},
@@ -220,21 +429,7 @@ export function createPreviewStage(): PreviewStage {
 			playEffect(effect);
 		},
 		destroy() {
-			if (destroyed) return;
-			destroyed = true;
-			RunService.UnbindFromRenderStep(STEP);
-			for (const [camera, saved] of cameras) {
-				if (camera.Parent === undefined) continue;
-				camera.FieldOfView = saved.fov;
-				camera.CFrame = saved.pose;
-				camera.Focus = saved.focus;
-				camera.CameraType = saved.type;
-			}
-			for (const banner of bannerInstances) banner.Destroy();
-			folder.Destroy();
-			avatar = undefined;
-			lookFx = undefined;
-			Workspace.SetAttribute(ACTIVE, previousActive);
+			destroy();
 		},
 	};
 }

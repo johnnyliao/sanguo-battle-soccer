@@ -750,3 +750,120 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 
 - 肩關節接點落在上臂內側，光對準關節仍會被上臂遮擋。以靜止的上臂肩飾接點對位，能保留武打動畫所需的活動空間。
 - 金甲原型以兩張分開的甲片生成。整套生成時容易多出肩甲和下襬。模擬厚外套在預設 FitDepth 1.04 會遮住金甲，把深度調到 1.52 後可看到前甲。實際分層服裝仍需另外驗證。
+
+# Goal R3b-A 11 階外觀美術重製
+
+讓每一階都有能辨識的造型與材質。布料、皮革、鐵、銀、金到金龍逐階建立輪廓，搭配能在球場上讀得清楚的火焰鬥氣。
+
+## Constraints
+
+- 只做 Roblox 原創外觀，沿用外觀 ID、階級解鎖和玩家搭配。材質在明暗處都要看得出層次。
+- 參考 Riot 的特效可讀性與 Warframe 分階外觀的辨識方式。每一階都驗，並檢查戰鬥時視線。
+
+## Steps
+
+- [ ] 工作者重做外觀部件造型與材質。檔案 `rankGear.ts` 與新的外觀模型程式。Roblox 建置後在 Studio 擷取 11 階依序搭配。
+- [ ] 工作者加強火焰、光軌、進場及進球。檔案 `lookFx.ts` 與新的特效程式。Studio 驗證站立、跑步、進場、進球和拆換。
+- [ ] 工作者調整試衣間照明與鏡頭預覽。檔案 `previewStage.ts`。Studio 近看低階布面和最高階金屬材質。
+- [ ] 規劃者覆核完整 diff，跑 Roblox `npm.cmd run build`、根目錄 `npx.cmd vitest run`，送 11 階截圖做獨立視覺驗收。
+
+## Lessons learned
+
+- 試衣間的強光會把橘金、淺金和白色亮部洗成一片。金龍胸甲的方板暫代版缺少可辨識的輪廓與層次。
+
+---
+
+# Goal R3b-B 裝備與特效質感細節全面升級
+
+參考現代 Roblox 熱門動作／動漫遊戲（如 Blade Ball、Blox Fruits 等）的商業化外觀設計方向（多層次粒子氣場 Aura、高對比 Neon 發光細節、金屬 Reflectance 層次、動態懸浮光軌與衝擊波），全面提升 11 階裝備與特效的賣相與細節。
+
+## Constraints
+
+- 只改 Roblox 端（`roblox/src/client/`），沿用現有外觀 ID、解鎖階級與存檔格式。
+- 維持 `check-locals` ≤ 180 與建置 0 錯誤，所有零件保持 `Massless = true`、`CanCollide = false`。
+- 不影響球場戰鬥可讀性，發光部件強度適中不死白。
+
+## Steps
+
+- [ ] 1. 升級 `armorDetail.ts` 與 `rankGear.ts`：強化金屬 Reflectance 與材質對比、加入 Neon 寶石核心／雷紋／龍眼與微光粒子、優化披風／背旗／光翼／頭盔立體細節。
+- [ ] 2. 升級 `lookFx.ts`：重做立體雙劍飛劍造型與劍氣尾跡、雙層光環與晶球、多層次足跡與漩渦氣場、四神獸元素粒子與大招爆氣環、真正天降金光柱與進球雙層金龍尾跡。
+- [ ] 3. 驗證 `npm.cmd run build`、`npx.cmd vitest run`（821 項），並透過 Studio MCP 進入試衣間截圖檢查各階裝備與特效實際畫面。
+
+## Lessons learned
+
+- （待補）
+
+# Goal R3b-C 三國裝備輪廓與鬥氣演出重製
+
+依試穿回饋，把 11 階外觀統一到中國古代奇幻方向。低階有衣襟與編縫，中階以札甲、甲繩、雲雷紋分級，高階用明光甲式護心鏡、獸首吞肩、鳳羽、盤龍和靠旗。
+
+## Constraints
+
+- 沿用外觀 ID 與階級，保持現有體型對位和試衣間控制。避免西洋長面罩、盾牌形胸甲和天使式翅膀輪廓。
+- 常駐鬥氣、移動拖焰與短暫演出的強度分開。金屬和火焰需要保留暗部，球、臉和球門可辨識。
+
+## Steps
+
+- [ ] 工作者改 `armorDetail.ts`、`rankGear.ts`，以 11 階預設穿法截圖確認各階輪廓與材質。
+- [ ] 工作者改 `lookFx.ts`，驗證腳邊鬥氣、側背衝刺、進場蓄勢與爆發、進球穿場與收束。
+- [ ] 規劃者整合、比對 Studio，執行 Roblox `npm.cmd run build`、根目錄 `npx.cmd vitest run`。
+
+## Lessons learned
+
+- 造型要先從衣襟、甲片排列和剪影統一。單純調亮或在舊盾形胸板上加飾物，仍會留下西洋騎士的輪廓。
+
+# Goal R3b-D 烈火戰神整套試穿
+
+依使用者提供的烈火戰神拆解圖，先在 Studio 做一套可試穿的黑鐵、朱紅和暗金重甲，包含雙炎刀、熔岩足球與鬥氣。這一輪先驗收整套。
+
+## Constraints
+
+- 只做 Studio 試衣間預設。沿用 R15 主公與原本拍攝角度，保留各階裝備選擇及存檔。
+- 雙長翎、雙龍吞肩、厚胸裙甲、殘邊披風和背旗是整套的主要剪影。熔岩只從甲縫、刀刃和球的裂紋透出。
+
+## Steps
+
+- [ ] 工作者依參考圖製作 `infernoArmor.ts`。主代理製作並匯入紋飾，前後照檢查全身甲和殘披風。
+- [ ] 工作者實作 `infernoPreviewFx.ts` 的雙炎刀、熔岩球、待機鬥氣、跑步拖焰及進場／進球演出。
+- [ ] 工作者在 `previewUi.ts`、`previewStage.ts` 接上「烈火戰神」預設。Studio 驗證開關、裝備清除、站立、旋轉與跑步，再跑 build 和 Vitest。
+
+## Lessons learned
+
+- 先驗整套比例和旗、披風、長翎的位置，再從近照驗證暗色底、金邊和小面積炎光。
+
+---
+
+# Goal R3b-E 烈火戰神重做（AI mesh + 華麗火焰）
+
+Codex 版用 Part 拼裝太雜亂。改用 Roblox generate_mesh 分零件生成盔甲，掛到 R15；火焰特效是重點，目標 8 成像使用者的成品預覽圖。這輪不做武器。
+
+## Constraints / decisions
+- 沿用 previewStage 的 setInferno 開關與 equipInfernoArmor(avatar, gear)、createInfernoPreviewFx(avatar, gear, stage) 介面。
+- mesh 模板放 ReplicatedStorage.LookMeshes.inferno_*（存進 sanguo.rbxl）。
+- 火焰：少量大顆 Flipbook 粒子＋Neon 紋路＋Beam，不靠大量小粒子。三段強度：待機／跑步／進場進球爆發。不用 PointLight 陰影。
+- 不做刀；拿掉 InfernoSabre。
+
+## Steps
+- [x] 1. me：generate_mesh 生頭盔（雙紅翎）、龍頭肩甲、胸甲、護腕、裙甲、靴、殘破披風，挑選後存 LookMeshes — verify: Studio 截圖
+- [x] 2. me：找／做火焰 Flipbook 貼圖並取得 asset id — verify: 粒子在 Studio 可見
+- [x] 3. worker：重寫 infernoArmor.ts 改掛 mesh 模板 — verify: npm run build；Studio 截圖
+- [x] 4. worker：重寫 infernoPreviewFx.ts 火焰三段、移除刀 — verify: npm run build；Studio 截圖
+- [~] 5. me：對位、配色、火焰調校，和預覽圖比對；量效能 — verify: 截圖、MicroProfiler
+
+## Lessons learned
+- 商店貼花的 Decal ID 不能當粒子貼圖，要用 InsertService:LoadAsset(id) 取 Decal.Texture 的 Image ID（通常差 20~40）。
+- 主公身體視覺比 R15 零件 Size 寬，盔甲 Scale 要約 1.45~1.55 倍才包得住。
+- generate_mesh 做胸甲一定附袖子；用 segmentation explicit 拆「胸甲／左袖／右袖」再分別掛。
+- 火焰 ZOffset 要負值（-1～-2.5）推到角色後面，否則擋臉。
+- 硬殼疊在主公身上一定會在關節露肉／穿模。改用 generate_avatar 生整隻 R15 盔甲人偶（骨骼蒙皮＋AnimationConstraint），存 LookMeshes.inferno_body，穿上時藏主公身體、每幀鏡像主公動畫軌（TimePosition／Weight）。
+- generate_avatar 會回 Request timeout 但仍在背景生成，數分鐘後出現在 Workspace；Play 模式中呼叫會失敗。
+- 手改用主公原生方塊手（黑色），以 WristRigAttachment 對齊接在人偶前臂，方便之後接武器。
+- R15+ AI 人偶（Clavicle/Chest 骨、A-pose 網格）一定要保留自己的 Humanoid＋HumanoidRigDescription，Animator 才會把標準 R15 動畫 retarget；用 AnimationController 會手臂亂甩。
+- Studio MCP 滑鼠座標是 GUI 座標（不含頂列 58px inset），點底部按鈕要用 AbsolutePosition 算。
+
+## 現況（2026-11-29 收工）
+- 烈火戰神＝AI 整隻 R15+ 盔甲人偶（LookMeshes.inferno_body，保留 Humanoid 做 retarget）＋ inferno_set（頭盔、雙龍肩甲、披風）＋火焰特效＋暖色燈。
+- 手：主公原生方塊手染黑，接人偶前臂 WristRigAttachment；模板屬性 HandScale 0.75、HandOffset (0,-0.18,0.07)（程式同預設）。使用者說「還有一點不完美」，下次再微調手的位置。
+- 待辦：手微調；甲片熔岩發光線；披風飄帶 Beam 貼圖 133611931002938 載入失敗；接進比賽角色並量 10 人效能；ServerStorage.InfernoReview 舊零件備份可清；試衣間「正面/背面」按鈕顛倒（舊問題）。
+- 火焰貼圖來自 Creator Store 免費素材（Image 17703243127 / 17703378809 / 17703352839），上線前建議換自製。
+- Studio 改程式流程（Rojo 沒連時）：npm run build → out/client 開 python http.server 34999 → execute_luau 用 HttpService:GetAsync 寫入 StarterPlayerScripts.TS.<模組>.Source → save_place。
