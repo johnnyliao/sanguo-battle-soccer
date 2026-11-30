@@ -867,3 +867,10 @@ Codex 版用 Part 拼裝太雜亂。改用 Roblox generate_mesh 分零件生成�
 - 待辦：手微調；甲片熔岩發光線；披風飄帶 Beam 貼圖 133611931002938 載入失敗；接進比賽角色並量 10 人效能；ServerStorage.InfernoReview 舊零件備份可清；試衣間「正面/背面」按鈕顛倒（舊問題）。
 - 火焰貼圖來自 Creator Store 免費素材（Image 17703243127 / 17703378809 / 17703352839），上線前建議換自製。
 - Studio 改程式流程（Rojo 沒連時）：npm run build → out/client 開 python http.server 34999 → execute_luau 用 HttpService:GetAsync 寫入 StarterPlayerScripts.TS.<模組>.Source → save_place。
+
+## 2026-11-30 微調
+- 肩甲龍頭 Rot Y ±90 朝外。
+- 頭盔：segment_mesh 把舊頭盔拆成本體／左右角／翎，只留本體（helmet_shell，拆出來前後顛倒，已整組轉 180°）；兩側各 3 片單片金刃羽（helm_bladeL/R1-3，貼圖拿掉改金色 Metal）扇形往後上。
+- 披風：AI 披風太厚，分段後像木板 → 改 Beam（InfernoFx_Cape，貼圖 tools/make-cape-texture.mjs 產生 art-src/inferno/cape_beam.png，rbxassetid://106072003553126），每幀改終點與 CurveSize 做飄動。
+- 使用者看過後：金翼頭盔與 Beam 披風都不要（備份在 InfernoReview.helmet_winged_v2、tools/make-cape-texture.mjs 留著）。改回：頭盔＝舊頭盔拆出的本體＋左右牛角（helmet_shell、helmet_hornL/R，不要紅翎）；披風＝原本單片 mesh，擺動改柔和（慢 easing、跑/停 blend、多頻疊加、左右擺與扭轉）。龍頭 Scale X 0.54→0.85 加寬。
+- 龍頭「破」＝單軸拉寬造成變形；改成照網格原比例等比放大（每邊約 1.65 studs，Scale (0.756,0.579,1.148)），Offset (±0.62,0.45,0) 避開人偶肩甲。

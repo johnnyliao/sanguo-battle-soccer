@@ -298,6 +298,7 @@ export function createInfernoPreviewFx(avatar: Model, gear: Folder, stage: Insta
 	const capeBase = capeWeld?.C0;
 	const capeHalf = capeMesh?.IsA("BasePart") ? capeMesh.Size.Y / 2 : 0;
 	let capeLift = 0;
+	let capeBlend = 0;
 	let time = 0;
 	let burstAge = math.huge;
 	let flightAge = math.huge;
@@ -309,12 +310,19 @@ export function createInfernoPreviewFx(avatar: Model, gear: Folder, stage: Insta
 			time += dt;
 			burstAge += dt;
 			if (capeWeld !== undefined && capeBase !== undefined) {
-				const target = running ? 1.05 : 0.12;
-				capeLift += (target - capeLift) * math.min(1, dt * 4);
-				const flutter = (running ? 0.16 : 0.04) * math.sin(time * (running ? 11 : 2.2))
-					+ (running ? 0.07 : 0.02) * math.sin(time * 17.3);
+				// Soft cloth feel: slow easing, a run/idle blend instead of a hard switch, gusty layered waves,
+				// plus a little side sway and twist so the single cape mesh never moves like a rigid board.
+				const ease = math.min(1, dt * 2.2);
+				capeLift += ((running ? 0.7 : 0.1) - capeLift) * ease;
+				capeBlend += ((running ? 1 : 0) - capeBlend) * ease;
+				const gust = 0.5 + 0.5 * math.sin(time * 0.9) * math.sin(time * 1.7 + 1);
+				const flutter = (0.03 + 0.09 * capeBlend) * math.sin(time * (2 + 5 * capeBlend))
+					+ (0.01 + 0.05 * capeBlend * gust) * math.sin(time * (3.1 + 8.5 * capeBlend) + 0.7)
+					+ 0.02 * capeBlend * math.sin(time * 15.7);
+				const sway = (0.025 + 0.05 * capeBlend) * math.sin(time * (1.3 + 2.4 * capeBlend) + 0.4);
+				const twist = (0.02 + 0.04 * capeBlend) * math.sin(time * (1.1 + 1.9 * capeBlend) + 2.1);
 				const hinge = new CFrame(0, capeHalf, 0);
-				capeWeld.C0 = capeBase.mul(hinge).mul(CFrame.Angles(-(capeLift + flutter), 0, 0)).mul(hinge.Inverse());
+				capeWeld.C0 = capeBase.mul(hinge).mul(CFrame.Angles(-(capeLift + flutter), twist, sway)).mul(hinge.Inverse());
 			}
 			flightAge += dt;
 			const forward = facing.Magnitude > 0.001 ? facing.Unit : new Vector3(0, 0, -1);
