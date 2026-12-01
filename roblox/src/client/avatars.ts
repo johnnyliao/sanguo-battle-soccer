@@ -76,6 +76,8 @@ export interface AvatarView {
 	charId: string;
 	/** A lord's weapon (sword / spear / fan); undefined for every other avatar. */
 	lordWeapon: LordWeapon | undefined;
+	/** Set for the inferno outfit lord: the punch / tackle clip is not played (the dragon blade's attack animation replaces it). */
+	noAttackClip: boolean;
 	/** Action clips (attack / special / hit / knockdown / ...) loaded once per asset id. */
 	tracks: Map<string, AnimationTrack>;
 	/** Current action key ("" = none): attack | hit | stun | down | dive | getup | charge | special. */
@@ -159,7 +161,7 @@ const LORD_TEMPLATE_WAIT = 5;
 /** Generic template cloned for lord_ and xiaobing_ charIds whose own model is missing (the caller tints it by team). */
 const GENERIC_TEMPLATE = "zhaoyun";
 /** Lord body height as a fraction of the normal character height (accessories come on top). */
-const LORD_HEIGHT_FACTOR = 0.72;
+const LORD_HEIGHT_FACTOR = 1.0;
 
 /** Lord width limit: bbox width may be at most this fraction of its height (wider models are scaled down uniformly). */
 const LORD_MAX_WIDTH_RATIO = 0.7;
@@ -297,7 +299,7 @@ export function makeAvatar(template: Model, parent: Instance, height: number, ch
 	// Lords (real player avatars) are measured without accessories: unwelded hats/hair would skew the size.
 	const h0 = isLordId(charId) ? bodyExtents(model).Y : model.GetBoundingBox()[1].Y;
 	if (h0 > 0) {
-		// Lords are drawn a bit smaller: their hair / hats (not measured) add height above the body.
+		// Lords are drawn at full height: their hair / hats (not measured) add height above the body.
 		const target = isLordId(charId) ? height * LORD_HEIGHT_FACTOR : height;
 		model.ScaleTo(model.GetScale() * (target / h0));
 	}
@@ -373,6 +375,7 @@ export function makeAvatar(template: Model, parent: Instance, height: number, ch
 		sitOn: false,
 		hasClips: animator !== undefined && SHARED_ANIMS.knockdown !== undefined,
 		lordWeapon,
+		noAttackClip: false,
 	};
 
 	if (animator !== undefined) {
@@ -454,7 +457,7 @@ function updateAction(v: AvatarView, act: string, now: number): void {
 	else if (act === "hitstun") want = v.curKey === "stun" || (v.curKey === "hit" && now - v.curSince > STUN_AFTER) ? "stun" : "hit";
 	else if (act === "recover") want = "getup";
 	else if (act === "fear") want = "stun";
-	else if (act === "punch" || act === "tackle") want = "attack";
+	else if (act === "punch" || act === "tackle") want = v.noAttackClip ? "" : "attack";
 	else if (act === "dive") want = "dive";
 	else if (act === "charge") want = "charge";
 	const reacting = act === "down" || act === "hitstun" || act === "recover" || act === "fear";

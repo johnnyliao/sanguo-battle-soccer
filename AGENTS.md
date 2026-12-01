@@ -1,4 +1,4 @@
-# 交接文件（給 Codex，2026-11-29）
+# 交接文件（給 Codex，2026-11-29；11-30 更新閃電將軍）
 
 三國戰鬥足球：Roblox 版（只維護 Roblox，網頁版不動）。目標玩家是小學生。
 詳細的專案規則在 `CLAUDE.md`，進度和計畫在 `PLAN.md`，美術需求在 `docs/art/README.md`。**開工前三份都先讀。**
@@ -64,6 +64,53 @@
   - `DebugStoryWin = true`：比賽直接 1:0 獲勝。
   - `DebugResetProfile`：重置存檔。
 - ScreenGui 是 Global ZIndex：ZIndex ≤ 0 會跑到暗色背景底下。
+
+## 2026-11-30 進度：閃電將軍＋試衣間工具（**尚未 commit**）
+未 commit 的檔案：`infernoArmor.ts`、`previewStage.ts`、`previewUi.ts`（改動），以及新檔 `lightningPreviewFx.ts`、`lightningTextures.ts`、`boltFx.ts`（已不使用，可刪）、`gearTuner.ts`、`tools/make-lightning-textures.mjs`、`tools/make-helmet-glow.mjs`、`tools/studio-tex-recv*.py`；另外還有 `.claude/`（hook）、`CLAUDE.md`、`PLAN.md`、`sanguo.rbxl`。PLAN.md 的「Goal R3c」記錄了每一輪調整與教訓。
+
+### 做了什麼（使用者已認可的部分）
+- **套裝系統**：試衣間的 outfit 可以是 `"none" | "inferno" | "lightning"`。`infernoArmor.ts` 的 `equipInfernoArmor(avatar, gear, id)` 讀 `LookMeshes.<id>_set` 和 `<id>_body`。
+- **零件模板屬性**（在 `<id>_set` 的 MeshPart 上）：
+  - `Body`、`Offset`、`Rot`、`Scale`：原本就有的對位參數。
+  - `OnBody=true`：焊在可見的套裝身體上，不焊在隱藏的主公身上。
+  - `AlignJoints="Elbow,Wrist"`：用兩個關節 Attachment 建座標，處理 AI 盔甲身體前臂座標軸是斜的問題。
+- **身體模板屬性**（在 `<id>_body` 上）：
+  - `ArmSpread`：手臂外張度數。左右肩的 Attachment 座標是鏡像的，所以兩邊用同一個正負號。
+  - `HideParts="LeftLowerArm,RightLowerArm"`：被零件取代的部位會塗黑，不是隱形。
+- **閃電將軍 Studio 素材**（`ReplicatedStorage.LookMeshes`）：
+  - `lightning_body`：generate_avatar 生成的古風男性重甲。
+  - `lightning_set`：shoulder_left／right（低多邊形獅頭）、claw_left／right（實心獅爪護臂）、cape、helmet＋helmet_hornL／R。頭盔是**烈火頭盔改閃電配色**，眼睛發光就畫在貼圖裡，`EyeNeon=false`。
+  - 舊版和備份都放在 `ServerStorage.lightning_*_old`。
+- **配色**：19 張貼圖從粉色轉成藍紫色後重新上傳。原本的 ID 存在零件屬性 `PinkTextureID`／`PinkColorMap` 裡。試衣間的閃電套裝用冷色舞台燈：`applyInfernoBase(avatar, cool)`。
+- **特效**：`lightningPreviewFx.ts` 用 `lightningTextures.ts` 和自製貼圖（`tools/make-lightning-textures.mjs` 產生，已上傳，ID 寫在檔頭）。閃電集中在雙肩獅口、披風下緣、雙腳，登場和進球時落雷；披風跑步會飄。
+- **試衣間調整滑桿**：`gearTuner.ts`，點「調整」打開。可以選零件，調 Offset／Rot／Scale 各三軸，「輸出」會把 SetAttribute 程式碼印到 Output。使用者用它調好數值再貼回來，是最有效的對位方式。
+
+### QA 工具（打工仔點不到 Studio 的 GUI）
+- 開試衣間：F8。
+- 切換套裝／視角／跑步／重套裝備：在 `LookPreviewGui` 上設 Attribute `DebugOutfit`、`DebugView`、`DebugRun`、`DebugRefit`。
+- 特寫鏡頭：設 `workspace:SetAttribute("PreviewCloseup", "OutfitMesh_helmet")`。**驗收完一定要設回 nil**，不然使用者的鏡頭會卡在特寫。
+
+### Studio 寫入流程（Rojo 沒連時）
+- **程式**：`npm run build` → 在 `roblox/out/client` 跑 `python -m http.server 34999` → 用 execute_luau 以 `HttpService:GetAsync` 寫入 `StarterPlayerScripts.TS.<模組>.Source` → `save_place`。
+- **只改 Attribute 時**：Studio 可能回報「沒有變更」而不存檔。先改一個 Instance（例如 `ServerStorage.LightningTuneStamp.Value`）再存。在 Play 中存檔會失敗。
+- **貼圖改色**：
+  1. 跑 `tools/studio-tex-recv*.py <輸出資料夾>`（埠 34997）。
+  2. 在 Studio 用 `EditableImage:ReadPixelsBuffer` 讀貼圖，分 8 段 base64 POST 過去（單次上限 1MB）。
+  3. 腳本會轉色並存成 PNG，再用 `upload_image` 上傳，換掉 TextureID 或 ColorMap。
+- **量模型**：用 `AssetService:CreateEditableMeshAsync(Content.fromUri(MeshId))` 讀頂點。可以用重心或頂點數算零件朝向；沿 z 掃描「最前面的面」可以找到挖空的眼縫。Raycast 打 MeshPart 用的是碰撞外殼，洞會被填滿，不能拿來判斷遮擋。
+
+### 這兩天的教訓（使用者很在意）
+- **主 agent 不准自己截圖**：hook 會擋，要派 studio-checker。checker 只能做「是／否」驗收，**不能讓它試數值**，它會亂調。
+- **checker 的結論常常不可靠**：例如回報「眼睛有亮」，但其實被擋住。要用可量化或 A/B 對照的方式驗收（開／關某個物件各截一張比對），通過後才能回報使用者。
+- **偏色先查燈光**：試衣間原本一律打橘紅火光。
+- **SurfaceAppearance.Color 不要用**：拿來染色會讓身體變黑，對 AI 零件也沒效果。
+- **外加 Neon 光件容易穿幫或被泛光洗成粉白**：能畫在貼圖上就畫在貼圖上。
+- **使用者要求「看過、調好才回報」**：一次一個決策問題，繁體中文。
+
+### 下一步建議
+1. commit：問使用者要不要 commit。`boltFx.ts` 已經沒有在用，可以刪。
+2. 閃電將軍接進正式比賽角色，並量 10 人同場的效能，烈火也還沒做。
+3. 試衣間「正面／背面」按鈕顛倒的舊問題。
 
 ## 目前狀態
 - 本機還有幾筆沒推（3D 頭盔、第 8 批美術需求、這份交接文件），用 `git log origin/main..HEAD` 查。

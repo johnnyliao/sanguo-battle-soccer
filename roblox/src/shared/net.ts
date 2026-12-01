@@ -82,6 +82,7 @@ export interface SetupPlayer {
 	rankTier?: number; // only on the lord (story): rank tier 1..11 (shared/rank.ts), drives the gear look and title
 	lordClass?: string; // only on the lord (story): class (流派), drives the gear colours
 	look?: LookMap; // only on the lord (story): the cosmetic parts worn (shared/cosmetics.ts resolveLook)
+	outfit?: string; // Studio dev switch only (Workspace attribute DebugOutfit): full outfit "lightning" | "inferno" worn by the human
 }
 
 /** Sent once when a match starts. */
@@ -181,7 +182,7 @@ export interface Snapshot {
 // ---------- remotes ----------
 
 export const NET_FOLDER = "Net";
-export const REMOTE_NAMES = ["Input", "Command", "Setup", "Snapshot", "StoryResult", "Tutorial"] as const;
+export const REMOTE_NAMES = ["Input", "Command", "Setup", "Snapshot", "StoryResult", "Tutorial", "SetOutfit"] as const;
 
 /** Tutorial (story stage 0) step, server -> client. 1 = go to the ball, 2 = shoot into the goal, 3 = punch the enemy,
  *  4 = use your special, 5 = win the ball back, 6 = score again, 7 = done (celebration, then the win). */
@@ -196,6 +197,7 @@ export interface Remotes {
 	Snapshot: RemoteEvent; // server -> client: (snap: Snapshot)
 	StoryResult: RemoteEvent; // server -> client: (result: StoryResult)
 	Tutorial: RemoteEvent; // server -> client: (step: TutorialStep)
+	SetOutfit: RemoteEvent; // client -> server: (outfit: "none" | "lightning" | "inferno") battle outfit, session only
 }
 
 /** Server creates the folder + remotes; clients wait for them. */
@@ -221,6 +223,7 @@ export function getRemotes(): Remotes {
 			Snapshot: folder.FindFirstChild("Snapshot") as RemoteEvent,
 			StoryResult: folder.FindFirstChild("StoryResult") as RemoteEvent,
 			Tutorial: folder.FindFirstChild("Tutorial") as RemoteEvent,
+			SetOutfit: folder.FindFirstChild("SetOutfit") as RemoteEvent,
 		};
 	}
 	const folder = ReplicatedStorage.WaitForChild(NET_FOLDER) as Folder;
@@ -231,5 +234,6 @@ export function getRemotes(): Remotes {
 		Snapshot: folder.WaitForChild("Snapshot") as RemoteEvent,
 		StoryResult: folder.WaitForChild("StoryResult") as RemoteEvent,
 		Tutorial: folder.WaitForChild("Tutorial") as RemoteEvent,
+		SetOutfit: folder.WaitForChild("SetOutfit") as RemoteEvent,
 	};
 }

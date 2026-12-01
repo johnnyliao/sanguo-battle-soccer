@@ -46,6 +46,34 @@ const LOSE_COINS = 10;
 const remotes = getRemotes();
 Players.CharacterAutoLoads = false;
 
+/**
+ * Ownership gate for the full battle outfits. Dev feature for now: Studio, and the game owner's own account (user-owned places).
+ * Replace the body with a premium ownership check when the outfits are sold.
+ */
+function canWearOutfit(player: Player, _outfit: string): boolean {
+	if (RunService.IsStudio()) return true;
+	return game.CreatorType === Enum.CreatorType.User && player.UserId === game.CreatorId;
+}
+
+/** Player attribute "Outfit" (session only, set by the SetOutfit remote); Workspace.DebugOutfit is a Studio fallback. */
+function applyOutfit(setup: Setup, player: Player, humanIdx: number): void {
+	let value = player.GetAttribute("Outfit");
+	if (value !== "lightning" && value !== "inferno") {
+		value = RunService.IsStudio() ? game.GetService("Workspace").GetAttribute("DebugOutfit") : undefined;
+	}
+	if ((value !== "lightning" && value !== "inferno") || !canWearOutfit(player, value)) return;
+	const human = setup.players.find((sp) => sp.idx === humanIdx);
+	if (human !== undefined) human.outfit = value;
+}
+
+remotes.SetOutfit.OnServerEvent.Connect((player, raw) => {
+	if (raw === "none") {
+		player.SetAttribute("Outfit", undefined);
+	} else if ((raw === "lightning" || raw === "inferno") && canWearOutfit(player, raw)) {
+		player.SetAttribute("Outfit", raw);
+	}
+});
+
 /** The one running match per player. */
 const sessions = new Map<Player, MatchInstance>();
 /** Story matches that have not reached fulltime yet (the lord's class and loadout cannot change while one runs). */
@@ -118,6 +146,7 @@ function startQuick(player: Player, home: Country): void {
 	const seed = newSeed();
 	const state = createInitialState({ seed, teams: [getTeam(home), getTeam(away)] }, SIZE_PARAMS);
 	const setup = buildSetup(state, home, away, HUMAN_IDX, "quick", undefined, COUNTRY_INFO[away].name);
+	applyOutfit(setup, player, HUMAN_IDX);
 	replaceSession(player, new MatchInstance(player, state, seed, HUMAN_IDX, setup));
 }
 
@@ -172,6 +201,7 @@ function startStory(player: Player, raw: unknown): void {
 		lordSetup.lordClass = lordClass;
 		lordSetup.look = resolveLook(profile);
 	}
+	applyOutfit(setup, player, humanIdx);
 	const inst = new MatchInstance(player, state, seed, humanIdx, setup, (done: MatchInstance) => {
 		task.spawn(finishStory, done, stage);
 	});

@@ -16,10 +16,28 @@ function stripScripts(clone: BasePart): void {
 	}
 }
 
-function fitTemplate(template: MeshPart, avatar: Model, gear: Folder): void {
+/** Clone name prefix per outfit: inferno keeps its original "Inferno" names, other outfits use "Outfit". */
+function outfitBase(id: string): string {
+	return id === "inferno" ? "Inferno" : "Outfit";
+}
+
+const warned = new Set<string>();
+function warnOnce(message: string): void {
+	if (warned.has(message)) return;
+	warned.add(message);
+	warn(message);
+}
+
+function fitTemplate(template: MeshPart, avatar: Model, gear: Folder, base: string): void {
 	const bodyName = template.GetAttribute("Body");
 	if (!typeIs(bodyName, "string")) return;
-	const body = part(avatar, bodyName);
+	// OnBody pieces weld to the visible outfit body rig (gear's `${base}Body` clone) when it exists; others stay on the lord.
+	let rig: Model = avatar;
+	if (template.GetAttribute("OnBody") === true) {
+		const outfitBody = gear.FindFirstChild(`${base}Body`);
+		if (outfitBody?.IsA("Model")) rig = outfitBody;
+	}
+	const body = part(rig, bodyName);
 	if (body === undefined) return;
 
 	const offsetAttr = template.GetAttribute("Offset");
@@ -36,9 +54,31 @@ function fitTemplate(template: MeshPart, avatar: Model, gear: Folder): void {
 	clone.CanQuery = false;
 	clone.Massless = true;
 	clone.CastShadow = true;
-	if (typeIs(scaleAttr, "Vector3")) clone.Size = scaleAttr.mul(body.Size);
+	// AlignJoints "Elbow,Wrist": the part's own frame is skewed on A-pose R15+ rigs, so build the frame from the two
+	// joint attachments instead (origin = midpoint, +Y = toward the first joint, Y size = distance between them).
+	let frame = new CFrame();
+	let span = body.Size;
+	const alignAttr = template.GetAttribute("AlignJoints");
+	if (typeIs(alignAttr, "string")) {
+		const [firstName, secondName] = alignAttr.split(",");
+		let first: Attachment | undefined;
+		let second: Attachment | undefined;
+		for (const child of body.GetChildren()) {
+			if (!child.IsA("Attachment")) continue;
+			if (firstName !== undefined && child.Name.find(firstName)[0] !== undefined) first = child;
+			if (secondName !== undefined && child.Name.find(secondName)[0] !== undefined) second = child;
+		}
+		if (first && second) {
+			const axis = first.Position.sub(second.Position);
+			const up = axis.Unit;
+			const side = up.Cross(new Vector3(0, 0, 1)).Unit;
+			frame = CFrame.fromMatrix(first.Position.add(second.Position).div(2), side, up);
+			span = new Vector3(body.Size.X, axis.Magnitude, body.Size.Z);
+		}
+	}
+	if (typeIs(scaleAttr, "Vector3")) clone.Size = scaleAttr.mul(span);
 
-	const relative = new CFrame(offset.mul(body.Size)).mul(
+	const relative = frame.mul(new CFrame(offset.mul(span))).mul(
 		CFrame.Angles(math.rad(rot.X), math.rad(rot.Y), math.rad(rot.Z)),
 	);
 	clone.CFrame = body.CFrame.mul(relative);
@@ -47,21 +87,24 @@ function fitTemplate(template: MeshPart, avatar: Model, gear: Folder): void {
 	weld.Part1 = clone;
 	weld.C0 = relative;
 	weld.Parent = clone;
-	clone.Name = `InfernoMesh_${template.Name}`;
+	clone.Name = `${base}Mesh_${template.Name}`;
 	clone.Parent = gear;
 }
 
-export function equipInfernoArmor(avatar: Model, gear: Folder): void {
+/** Equips the outfit `id` ("inferno", "lightning", ...): LookMeshes.<id>_set shells plus LookMeshes.<id>_body. */
+export function equipInfernoArmor(avatar: Model, gear: Folder, id = "inferno"): void {
 	const meshes = ReplicatedStorage.FindFirstChild("LookMeshes");
-	const set = meshes?.FindFirstChild("inferno_set");
+	const set = meshes?.FindFirstChild(`${id}_set`);
 	if (set === undefined) {
-		warn("[烈火戰神] 找不到 LookMeshes.inferno_set");
+		warnOnce(`[${id}] 找不到 LookMeshes.${id}_set`);
 		return;
 	}
+	const base = outfitBase(id);
+	// Body first: OnBody pieces weld to the outfit body clone, so it must exist before fitting.
+	equipInfernoBody(avatar, gear, id);
 	for (const descendant of set.GetDescendants()) {
-		if (descendant.IsA("MeshPart")) fitTemplate(descendant, avatar, gear);
+		if (descendant.IsA("MeshPart")) fitTemplate(descendant, avatar, gear, base);
 	}
-	equipInfernoBody(avatar, gear);
 }
 
 /**
@@ -81,16 +124,20 @@ interface BodyLink {
 }
 const bodies = new Map<Folder, BodyLink>();
 
-export function equipInfernoBody(avatar: Model, gear: Folder): void {
-	const template = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild("inferno_body");
+/** Direction of the ArmSpread abduction; flip to -1 if the arms splay the wrong way. */
+export const ARM_SPREAD_SIGN = 1;
+
+export function equipInfernoBody(avatar: Model, gear: Folder, id = "inferno"): void {
+	const template = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild(`${id}_body`);
 	const humanoid = avatar.FindFirstChildOfClass("Humanoid");
 	const lordAnimator = humanoid?.FindFirstChildOfClass("Animator");
 	const lordRoot = part(avatar, "HumanoidRootPart");
 	const head = part(avatar, "Head");
 	if (!template?.IsA("Model") || humanoid === undefined || lordAnimator === undefined || lordRoot === undefined || head === undefined) {
-		warn("[烈火戰神] 找不到 LookMeshes.inferno_body 或主公骨架");
+		warnOnce(`[${id}] 找不到 LookMeshes.${id}_body 或主公骨架`);
 		return;
 	}
+	const base = outfitBase(id);
 	const templateHeight = template.GetAttribute("Height");
 	const templateRootToFoot = template.GetAttribute("RootToFoot");
 	if (!typeIs(templateHeight, "number") || !typeIs(templateRootToFoot, "number")) return;
@@ -98,8 +145,35 @@ export function equipInfernoBody(avatar: Model, gear: Folder): void {
 	const lordHeight = head.Position.Y + head.Size.Y / 2 - (lordRoot.Position.Y - lordRootToFoot);
 	const k = lordHeight / templateHeight;
 	const body = template.Clone();
-	body.Name = "InfernoBody";
+	body.Name = `${base}Body`;
 	body.ScaleTo(k);
+	// HideParts (comma list on the body template): body parts replaced by gear pieces, e.g. "LeftLowerArm,RightLowerArm".
+	const hideAttr = template.GetAttribute("HideParts");
+	if (typeIs(hideAttr, "string")) {
+		for (const hideName of hideAttr.split(",")) {
+			const hidden = body.FindFirstChild(hideName, true);
+			if (!hidden?.IsA("BasePart")) continue;
+			// Blacked out like the hands/feet (not invisible): the gear piece covers it, the black fills any gap.
+			hidden.Color = Color3.fromRGB(18, 16, 18);
+			hidden.Material = Enum.Material.Metal;
+			if (hidden.IsA("MeshPart")) hidden.TextureID = "";
+			hidden.FindFirstChildOfClass("SurfaceAppearance")?.Destroy();
+		}
+	}
+	// Template tunable ArmSpread (degrees): abducts both shoulders so the arms hang away from the torso.
+	const spreadAttr = template.GetAttribute("ArmSpread");
+	const armSpread = typeIs(spreadAttr, "number") ? spreadAttr : 0;
+	if (armSpread !== 0) {
+		const rad = math.rad(armSpread) * ARM_SPREAD_SIGN;
+		const shoulders: [string, number][] = [["LeftShoulder", 1], ["RightShoulder", 1]]; // QA 11-30: shoulder attachment frames are mirrored, same sign = both outward
+		for (const [jointName, dir] of shoulders) {
+			const joint = body.FindFirstChild(jointName, true);
+			if (!joint?.IsA("AnimationConstraint")) continue;
+			const attachment = joint.Attachment0;
+			if (attachment === undefined) continue;
+			attachment.CFrame = attachment.CFrame.mul(CFrame.Angles(0, 0, dir * rad));
+		}
+	}
 	// Keep the rig's own Humanoid (+ HumanoidRigDescription) so Roblox retargets the lord's standard R15 clips onto
 	// this R15+ rig (clavicles, chest bone, A-pose mesh). An AnimationController plays them raw and the arms flail.
 	const bodyHumanoid = body.FindFirstChildOfClass("Humanoid");
@@ -126,7 +200,7 @@ export function equipInfernoBody(avatar: Model, gear: Folder): void {
 		const lordWrist = lordHand.FindFirstChild(`${side}WristRigAttachment`);
 		const hand = lordHand.Clone();
 		hand.ClearAllChildren();
-		hand.Name = `InfernoHand${side}`;
+		hand.Name = `${base}Hand${side}`;
 		hand.Color = Color3.fromRGB(18, 16, 18);
 		hand.Material = Enum.Material.Metal;
 		hand.Anchored = false;
@@ -187,6 +261,8 @@ export function syncInfernoBody(gear: Folder): void {
 			mirror = link.animator.LoadAnimation(track.Animation);
 			link.tracks.set(id, mirror);
 		}
+		mirror.Priority = track.Priority;
+		mirror.Looped = track.Looped;
 		if (!mirror.IsPlaying) mirror.Play(0, 1, 0);
 		mirror.AdjustSpeed(0);
 		mirror.TimePosition = track.TimePosition;
@@ -205,8 +281,36 @@ export function releaseInfernoBody(gear: Folder): void {
 	link.body.Destroy();
 }
 
-export function refitInfernoArmor(avatar: Model, gear: Folder): void {
+/**
+ * Match version of the preview's applyInfernoBase (previewStage.ts): blanks shirt / pants / shirt graphic, hides hair and
+ * hats, and switches off particle / light / gui effects that ride on the weapon or accessories. The weapon itself and its
+ * swing trails stay (it is held in the lord's native hand). No restore: the match avatar is destroyed with the match.
+ */
+export function stripLordForOutfit(avatar: Model): void {
+	const weapon = avatar.FindFirstChild("Weapon");
+	for (const child of avatar.GetDescendants()) {
+		const attached = (weapon !== undefined && (child === weapon || child.IsDescendantOf(weapon)))
+			|| child.FindFirstAncestorWhichIsA("Accoutrement") !== undefined;
+		if (attached && (child.IsA("ParticleEmitter") || child.IsA("Beam") || child.IsA("Light")
+			|| child.IsA("SurfaceGui") || child.IsA("BillboardGui"))) {
+			child.Enabled = false;
+		} else if (child.IsA("Shirt")) {
+			child.ShirtTemplate = "";
+		} else if (child.IsA("Pants")) {
+			child.PantsTemplate = "";
+		} else if (child.IsA("ShirtGraphic")) {
+			child.Graphic = "";
+		}
+	}
+	for (const child of avatar.GetChildren()) {
+		if (!child.IsA("Accoutrement") || child === weapon) continue;
+		const handle = child.FindFirstChild("Handle");
+		if (handle?.IsA("BasePart")) handle.Transparency = 1;
+	}
+}
+
+export function refitInfernoArmor(avatar: Model, gear: Folder, id = "inferno"): void {
 	releaseInfernoBody(gear);
 	gear.ClearAllChildren();
-	equipInfernoArmor(avatar, gear);
+	equipInfernoArmor(avatar, gear, id);
 }

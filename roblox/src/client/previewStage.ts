@@ -2,8 +2,10 @@ import type { LookMap } from "shared/cosmetics";
 import type { LordClass } from "shared/game/data";
 import { drawAvatar, makeAvatar, type AvatarView } from "./avatars";
 import { shakeOffset } from "./fx";
-import { equipInfernoArmor } from "./infernoArmor";
-import { createInfernoPreviewFx } from "./infernoPreviewFx";
+import { equipInfernoArmor, refitInfernoArmor } from "./infernoArmor";
+import type { AttackVariant } from "./bladeAttack";
+import { createInfernoPreviewFx, type InfernoPreviewFx } from "./infernoPreviewFx";
+import { createLightningPreviewFx } from "./lightningPreviewFx";
 import { createLookFx, type LookFx } from "./lookFx";
 import { applyLook } from "./rankGear";
 
@@ -21,22 +23,32 @@ const FOV = 42;
 const VIEW_ANGLE = { front: 0, side: math.pi / 2, back: math.pi };
 
 type View = keyof typeof VIEW_ANGLE;
-type Effect = "entrance" | "goal";
+type Effect = "entrance" | "goal" | "attack";
 type Fit = { id: string; depth: number; offsetY: number };
+export type Outfit = "none" | "inferno" | "lightning";
 
 export interface PreviewStage {
 	setLook(look: LookMap, lordClass: LordClass, fit?: Fit): void;
 	setInferno(active: boolean): void;
+	setOutfit(outfit: Outfit): void;
+	getOutfit(): Outfit;
+	getOutfitGear(): Folder | undefined;
+	getOutfitTemplates(): MeshPart[];
+	refitOutfit(): void;
 	setView(view: View): void;
 	rotate(deltaX: number): void;
 	zoom(delta: number): void;
 	setRunning(running: boolean): void;
 	play(effect: Effect): void;
+	/** QA: hold the outfit's attack animation at phase 0..1; undefined (or negative) resumes. */
+	freezeAttack(phase?: number): void;
+	/** Select the attack keyframe animation (outfits with one). */
+	attackVariant(variant: AttackVariant): void;
 	destroy(): void;
 }
 
 /** Changes only the preview clone's underclothes and hides its existing props. */
-function applyInfernoBase(avatar: Model): () => void {
+function applyInfernoBase(avatar: Model, cool = false): () => void {
 	const restore: (() => void)[] = [];
 	const weapon = avatar.FindFirstChild("Weapon");
 	for (const child of avatar.GetDescendants()) {
@@ -91,11 +103,19 @@ function applyInfernoBase(avatar: Model): () => void {
 	}
 	// Warm, low-key stage light so the red armour reads as lava instead of pink plastic.
 	const stage = avatar.Parent;
-	for (const [name, brightness, color] of [
-		["KeyLight", 1.1, Color3.fromRGB(255, 170, 120)],
-		["FillLight", 0.5, Color3.fromRGB(120, 60, 60)],
-		["RimLight", 2.2, Color3.fromRGB(255, 120, 40)],
-	] as const) {
+	// Inferno gets a fiery orange rig; the lightning outfit a cold electric blue-violet one (warm light turns it peach).
+	const rig = cool
+		? [
+			["KeyLight", 1.1, Color3.fromRGB(200, 215, 255)],
+			["FillLight", 0.5, Color3.fromRGB(70, 70, 150)],
+			["RimLight", 2.2, Color3.fromRGB(130, 110, 255)],
+		] as const
+		: [
+			["KeyLight", 1.1, Color3.fromRGB(255, 170, 120)],
+			["FillLight", 0.5, Color3.fromRGB(120, 60, 60)],
+			["RimLight", 2.2, Color3.fromRGB(255, 120, 40)],
+		] as const;
+	for (const [name, brightness, color] of rig) {
 		const host = stage?.FindFirstChild(name);
 		const light = host?.FindFirstChild("PointLight");
 		if (light !== undefined && light.IsA("PointLight")) {
@@ -109,8 +129,8 @@ function applyInfernoBase(avatar: Model): () => void {
 	const Lighting = game.GetService("Lighting");
 	const ambient = Lighting.Ambient;
 	const outdoor = Lighting.OutdoorAmbient;
-	Lighting.Ambient = Color3.fromRGB(70, 50, 50);
-	Lighting.OutdoorAmbient = Color3.fromRGB(70, 50, 50);
+	Lighting.Ambient = cool ? Color3.fromRGB(50, 52, 80) : Color3.fromRGB(70, 50, 50);
+	Lighting.OutdoorAmbient = Lighting.Ambient;
 	restore.push(() => { Lighting.Ambient = ambient; Lighting.OutdoorAmbient = outdoor; });
 	return () => restore.forEach((restoreProperty) => restoreProperty());
 }
@@ -194,9 +214,10 @@ export function createPreviewStage(): PreviewStage {
 	let avatar: AvatarView | undefined;
 	let fxModel: Model | undefined;
 	let lookFx: LookFx | undefined;
-	let inferno = false;
-	let infernoGear: Folder | undefined;
-	let infernoFx: ReturnType<typeof createInfernoPreviewFx> | undefined;
+	let outfit: Outfit = "none";
+	let outfitGear: Folder | undefined;
+	let outfitFx: InfernoPreviewFx | undefined;
+	let attackVariant: AttackVariant = "B";
 	let restoreBase: (() => void) | undefined;
 	let look: LookMap = {};
 	let lordClass: LordClass | undefined;
@@ -228,11 +249,11 @@ export function createPreviewStage(): PreviewStage {
 		parent.GetChildren().forEach(disablePostEffect);
 	}
 
-	function clearInferno(): void {
-		infernoFx?.destroy();
-		infernoFx = undefined;
-		infernoGear?.Destroy();
-		infernoGear = undefined;
+	function clearOutfit(): void {
+		outfitFx?.destroy();
+		outfitFx = undefined;
+		outfitGear?.Destroy();
+		outfitGear = undefined;
 		restoreBase?.();
 		restoreBase = undefined;
 	}
@@ -259,7 +280,7 @@ export function createPreviewStage(): PreviewStage {
 			camera.CameraType = saved.type;
 		}
 		for (const banner of bannerInstances) banner.Destroy();
-		clearInferno();
+		clearOutfit();
 		folder.Destroy();
 		avatar = undefined;
 		lookFx = undefined;
@@ -267,25 +288,28 @@ export function createPreviewStage(): PreviewStage {
 
 	function refreshLook(): void {
 		if (destroyed || avatar === undefined) return;
-		if (inferno) {
-			if (infernoGear !== undefined || lordClass === undefined) return;
+		if (outfit !== "none") {
+			if (outfitGear !== undefined || lordClass === undefined) return;
 			fxModel?.Destroy();
 			fxModel = undefined;
 			lookFx = undefined;
 			for (const banner of bannerInstances) banner.Destroy();
 			bannerInstances.clear();
 			applyLook(avatar.model, {}, lordClass);
-			restoreBase = applyInfernoBase(avatar.model);
+			restoreBase = applyInfernoBase(avatar.model, outfit === "lightning");
 			const gear = new Instance("Folder");
-			gear.Name = "InfernoArmor";
+			gear.Name = outfit === "inferno" ? "InfernoArmor" : "LightningArmor";
 			gear.Parent = avatar.model;
-			infernoGear = gear;
-			equipInfernoArmor(avatar.model, gear);
-			infernoFx = createInfernoPreviewFx(avatar.model, gear, folder);
-			infernoFx.frame(0, CENTER, FACING, running);
+			outfitGear = gear;
+			equipInfernoArmor(avatar.model, gear, outfit);
+			outfitFx = outfit === "inferno"
+				? createInfernoPreviewFx(avatar.model, gear, folder)
+				: createLightningPreviewFx(avatar.model, gear, folder);
+			outfitFx.attackVariant?.(attackVariant);
+			outfitFx.frame(0, CENTER, FACING, running);
 			return;
 		}
-		clearInferno();
+		clearOutfit();
 		if (lordClass === undefined) return;
 		applyLook(avatar.model, look, lordClass, fit);
 		fxModel?.Destroy();
@@ -300,11 +324,23 @@ export function createPreviewStage(): PreviewStage {
 		lookFx.frame(0, CENTER, FACING);
 	}
 
+	function applyOutfit(nextOutfit: Outfit): void {
+		if (destroyed || nextOutfit === outfit) return;
+		clearOutfit();
+		outfit = nextOutfit;
+		pending = undefined;
+		refreshLook();
+	}
+
 	function playEffect(effect: Effect): void {
 		if (destroyed) return;
-		if (infernoFx !== undefined) {
-			if (effect === "entrance") infernoFx.entrance();
-			else infernoFx.goal();
+		if (effect === "attack") {
+			if (outfitFx?.attack !== undefined) outfitFx.attack();
+			return;
+		}
+		if (outfitFx !== undefined) {
+			if (effect === "entrance") outfitFx.entrance();
+			else outfitFx.goal();
 			return;
 		}
 		if (lookFx === undefined) {
@@ -335,7 +371,7 @@ export function createPreviewStage(): PreviewStage {
 		// Sweep the existing trail emitters behind the runner so Roblox can draw a trail from their motion.
 		const trailFoot = running ? CENTER.sub(FACING.mul(0.95 + 0.75 * math.sin(elapsed * 9))) : CENTER;
 		lookFx?.frame(dt, trailFoot, FACING);
-		infernoFx?.frame(dt, CENTER, FACING, running);
+		outfitFx?.frame(dt, CENTER, FACING, running);
 
 		const camera = Workspace.CurrentCamera;
 		if (camera === undefined) return;
@@ -344,15 +380,27 @@ export function createPreviewStage(): PreviewStage {
 			watchEffects(camera);
 		}
 		const hasBeast = look.beast !== undefined && look.beast !== "none";
-		const cameraDistance = distance + (inferno ? 0.25 : hasBeast ? 2 : 0);
-		const focus = CENTER.add(new Vector3(0, inferno ? 5.35 : hasBeast ? 5.6 : 4.5, 0));
+		const armored = outfit !== "none";
+		let cameraDistance = distance + (armored ? 0.25 : hasBeast ? 2 : 0);
+		let focus = CENTER.add(new Vector3(0, armored ? 5.35 : hasBeast ? 5.6 : 4.5, 0));
+		// QA close-up: Workspace attribute PreviewCloseup = name of a part under the preview (e.g. "OutfitMesh_helmet").
+		const closeName = Workspace.GetAttribute("PreviewCloseup");
+		const closePart = typeIs(closeName, "string") && closeName !== "" ? avatar?.model.Parent?.FindFirstChild(closeName, true) : undefined;
+		if (closePart?.IsA("BasePart")) {
+			focus = closePart.Position;
+			cameraDistance = 0.6 + closePart.Size.Magnitude * 0.75;
+		}
 		const eye = focus.add(new Vector3(-math.sin(azimuth) * cameraDistance, cameraDistance * 0.18, -math.cos(azimuth) * cameraDistance));
 		const cameraPose = CFrame.lookAt(eye, focus);
 		const aspect = camera.ViewportSize.X / math.max(1, camera.ViewportSize.Y);
-		const offset = cameraPose.RightVector.mul(inferno ? 0 : cameraDistance * math.tan(math.rad(FOV / 2)) * aspect * 0.32);
+		const offset = cameraPose.RightVector.mul(armored ? 0 : cameraDistance * math.tan(math.rad(FOV / 2)) * aspect * 0.32);
 		camera.CameraType = Enum.CameraType.Scriptable;
 		camera.FieldOfView = FOV;
-		camera.CFrame = cameraPose.add(offset).add(shakeOffset(dt));
+		let finalPose = cameraPose.add(offset).add(shakeOffset(dt));
+		// Attack impact: short high-frequency kick (offset in camera space + a little roll) on top of the preview camera.
+		const impact = outfitFx?.impactShake?.();
+		if (impact !== undefined) finalPose = finalPose.mul(new CFrame(impact.offset)).mul(CFrame.Angles(0, 0, impact.roll));
+		camera.CFrame = finalPose;
 		camera.Focus = new CFrame(focus);
 	});
 
@@ -408,10 +456,34 @@ export function createPreviewStage(): PreviewStage {
 			refreshLook();
 		},
 		setInferno(active) {
-			if (destroyed || active === inferno) return;
-			inferno = active;
-			pending = undefined;
-			refreshLook();
+			applyOutfit(active ? "inferno" : "none");
+		},
+		setOutfit(nextOutfit) {
+			applyOutfit(nextOutfit);
+		},
+		getOutfit() {
+			return outfit;
+		},
+		getOutfitGear() {
+			return outfitGear;
+		},
+		getOutfitTemplates() {
+			const templates: MeshPart[] = [];
+			const set = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild(`${outfit}_set`);
+			if (set !== undefined) {
+				for (const descendant of set.GetDescendants()) {
+					if (descendant.IsA("MeshPart")) templates.push(descendant);
+				}
+			}
+			return templates.sort((a, b) => a.Name < b.Name);
+		},
+		refitOutfit() {
+			const current = outfit;
+			if (destroyed || avatar === undefined || current === "none" || outfitGear === undefined) return;
+			refitInfernoArmor(avatar.model, outfitGear, current);
+			// FX modules hold references to the old gear clones (helmet, pauldrons, cape): rebuild them too.
+			applyOutfit("none");
+			applyOutfit(current);
 		},
 		setView(view) {
 			azimuth = VIEW_ANGLE[view];
@@ -427,6 +499,13 @@ export function createPreviewStage(): PreviewStage {
 		},
 		play(effect) {
 			playEffect(effect);
+		},
+		freezeAttack(phase) {
+			if (outfitFx?.freezeAttack !== undefined) outfitFx.freezeAttack(phase);
+		},
+		attackVariant(variant) {
+			attackVariant = variant;
+			outfitFx?.attackVariant?.(variant);
 		},
 		destroy() {
 			destroy();

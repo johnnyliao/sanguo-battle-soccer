@@ -8,3 +8,6 @@ test-results/
 # Roblox Studio
 *.rbxl.lock
 roblox/r0-errors.log
+
+# Screenshots from tools/snap-studio.ps1
+scratch-shots/

@@ -676,8 +676,67 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - 美術：魏兵、吳兵小兵模型（ServerStorage.Avatars 已有 xiaobing_wei／xiaobing_wu），兩張新地圖背景（魏、吳）→ 寫進美術清單第 7 批。
 
 ---
-# Goal R4：主城（2026-11-28 使用者同意，排在 R3 養成 P1～P5 之後）
-三國軍營小城取代選單：玩家主公走動、出征台（故事地圖）、主公營帳（換裝）、擂台（1v1 真人單挑）、名將殿（展示收服武將）、排行榜看板、頭頂稱號（流派＋等級）。伺服器已是每人一場比賽，不需重寫比賽。
+# Goal R4：主城＋組隊打劇情（2026-12-01 使用者定案，只規劃、晚點實作）
+三國軍營小城取代選單。主公在城裡走動，可以邀請其他玩家組隊（最多 5 人），從出征台單人或組隊打「主公征戰」劇情（PvE）。PvP 排隊台、擂台、名將殿、排行榜都排在之後。
+
+## 決定（2026-12-01）
+- 架構 A：**主城 place＋比賽 place**（同一個 universe，共用 DataStore）。出征時用 TeleportService 把整隊傳到比賽 place 的專屬伺服器（reserved server），打完傳回主城。
+  - 同一份程式（同一個 Rojo 專案）發佈到兩個 place，用 PlaceId 判斷角色；**Studio 一律是「本機模式」**：主城和比賽在同一個伺服器（就是現在這樣，每人一場 MatchInstance），因為 Studio 不能測傳送。
+- PvE 先做；之後 PvP 用排隊台（1v1／2v2／3v3／5v5，走上去排隊，隊長帶整隊，人不夠就用 AI 補）。
+- 劇情就是現有的「主公征戰」，不另外寫。單人＝只有自己的隊伍。
+- 組隊陣容：每位隊員帶自己的主公上場，空位由隊長的麾下武將補滿；人數至少要「隊員人數 v 隊員人數」。
+- 進度 A：隊長選關，只能選隊長已解鎖的。打贏時，這關隊員自己也已解鎖 → 正常過關（首勝獎勵、收服、掉寶）；還沒解鎖 → 只拿經驗和銅錢（幫打），進度不跳。
+- 主城第一版 A（最小）：軍營走動、頭上稱號（流派＋等級）、出征台、主公營帳入口（開現有營帳頁）、組隊（點玩家邀請、接受／拒絕）、聊天用 Roblox 內建。
+- 地圖 A：先用方塊排出格局（灰盒），流程跑通後再換美術。
+- 預設（沒問使用者，有異議再改）：隊員斷線 → 他的主公改由 AI 操控，照樣結算給還在場的人；隊長離開 → 下一位隊員接任隊長；快速比賽保留在本機模式。
+
+## 步驟（晚點實作）
+- [ ] L1. 地點角色：shared/placeRole.ts — getPlaceRole(): 'lobby'|'match'|'local'（RunService:IsStudio() 一律 local；PlaceId 對照表留空，等發佈後填）— files: placeRole.ts（新）— verify: build — worker
+- [ ] L2. 主城灰盒地圖：方塊排出營門、廣場、出生點、出征台、主公營帳、預留空地（名將殿、擂台、排行榜、PvP 排隊台）；每個點放具名錨點（Folder Lobby/Anchors），之後換美術只換模型不改程式 — files: client 或 server lobbyMap.ts（新）— verify: studio-checker（走得到、出征台／營帳有提示）— me 定格局尺寸，worker 實作
+- [ ] L3. 主公在主城走動：玩家角色＝主公造型（沿用 lordAvatar），頭上稱號 BillboardGui（流派＋等級，所有人看得到）；營帳 ProximityPrompt 開現有營帳頁 — files: lobby.client.ts（新）、lordAvatar.server.ts、storyUi.ts — verify: studio-checker — worker
+- [ ] L4. 組隊（伺服器）：party.server.ts — invite／accept／decline／leave／kick，隊長、最多 5 人、邀請 30 秒逾時、同時只屬於一隊、隊長離開換人；全部檢查在伺服器做（不信任 client）— files: party.server.ts（新）、net.ts — verify: vitest 純邏輯測試（party 狀態機抽成 shared/partyLogic.ts）＋Studio 2 玩家測試（Test → Clients and Servers）— me 寫規格，worker 實作
+- [ ] L5. 組隊介面：點其他玩家 → 「邀請組隊」；收到邀請跳卡片（接受／拒絕）；左側隊伍名單（頭像、等級、隊長標記、離隊）— files: partyUi.ts（新）— verify: studio-checker 2 玩家 — worker
+- [ ] L6. 出征台：隊長走上去開關卡地圖（沿用 storyUi 地圖，用隊長進度）；人數選項過濾掉小於隊伍人數的；隊員看到「等待隊長選關」；單人照舊 — files: storyUi.ts、match.server.ts — verify: studio-checker — worker
+- [ ] L7. 多真人比賽：MatchInstance 從「一位擁有者」改成「多位真人」（每人各自的 humanIdx、輸入、快照廣播給全隊）；teamBuilder 組隊陣容（全隊主公＋隊長武將補滿）；斷線改 AI — files: matchInstance.ts、match.server.ts、teamBuilder.ts — verify: 單人 golden／故事關照常；Studio 2 玩家打完一關 — me 設計，worker（effort high）
+- [ ] L8. 多人結算：照進度規則 A 各自結算、各自存檔；結算畫面顯示每人拿到什麼（幫打的人標「幫打」）— files: match.server.ts 結算處、storyUi.ts — verify: Studio 2 玩家（一人進度落後）— worker
+- [ ] L9. 傳送（只在正式 place 生效）：主城 ReserveServer＋TeleportAsync 整隊；關卡、人數、隊員名單**寫在 MemoryStore（以 reserved server 為 key），不靠 TeleportData**（TeleportData 經過 client，可被竄改）；比賽 place 讀 MemoryStore、等全員到齊（逾時 AI 補）、開賽；打完整隊傳回主城並保留隊伍；傳送失敗重試＋提示 — files: teleport.server.ts（新）、match.server.ts — verify: 發佈後實測 — me（信任邊界）
+- [ ] L10. 發佈：使用者在 Studio 建第二個 place（同一個 universe），填 PlaceId 對照表；手機＋電腦實測組隊出征一輪 — 使用者＋me
+- [ ] L11. 換美術：照下方美術清單把灰盒換成模型 — worker（生成）＋使用者驗收
+
+## 美術支援（共 23 項：3D 12、材質／天空 3、2D 8）
+**3D 模型**（Studio generate_mesh／generate_procedural_model；統一加風格尾巴：`stylized hand-painted low-poly, Three Kingdoms era Chinese military camp, warm wood and red cloth, game-ready, mobile friendly`）
+| # | 項目 | 提示詞 |
+|---|---|---|
+| 1 | 營門牌樓 | `wooden military camp gate archway, two thick red pillars, tiled roof, blank wooden plaque in the middle, war banners on both sides` |
+| 2 | 主公大帳 | `large command tent of a warlord, red and gold fabric, wooden frame, open front entrance with curtains tied back, small flag on top` |
+| 3 | 一般營帳（3 色各一） | `soldier camp tent, canvas fabric, wooden poles and ropes, {green / blue / red} trim` |
+| 4 | 出征台 | `square stone muster platform with steps, large war drum on the side, two tall flag poles, bronze braziers at the corners` |
+| 5 | 木柵欄（可接成一排） | `wooden palisade fence segment, sharpened log tips, rope bindings, tileable` |
+| 6 | 拒馬 | `wooden cheval de frise barricade, crossed sharpened stakes` |
+| 7 | 軍旗旗桿 | `tall war flag pole with rectangular cloth banner, blank cloth for a texture` |
+| 8 | 兵器架 | `wooden weapon rack holding spears, halberds and swords` |
+| 9 | 火盆 | `bronze fire brazier on three legs`（火焰用粒子另做） |
+| 10 | 戰鼓 | `large Chinese war drum on a wooden stand, red drum body, gold studs` |
+| 11 | 糧草堆 | `stack of grain sacks and wooden crates, supply pile` |
+| 12 | 箭塔 | `small wooden watchtower, ladder, roofed lookout platform` |
+
+**材質／天空**（generate_material／generate_texture）
+| # | 項目 | 提示詞 |
+|---|---|---|
+| 13 | 廣場地面 | `packed dirt ground with scattered gravel and worn footpaths, seamless tileable` |
+| 14 | 石板路 | `old grey stone paving slabs, Chinese courtyard style, seamless tileable` |
+| 15 | 天空盒 | 遠山＋晚霞（六面）`distant misty mountains, warm sunset sky, painterly`；或先用 Roblox 內建 Sky 調色 |
+
+**2D**（已列在 docs/art/README.md 第 5 批，本次補組隊用的 4 張）
+| # | 檔名 | 內容 |
+|---|---|---|
+| 16～19 | sign_chuzheng／yingzhang／leitai／mingjiang.png | 木匾招牌（已列） |
+| 20 | title_badge.png | 頭上稱號底板（已列） |
+| 21 | party_invite.png | 組隊邀請卡底板 |
+| 22 | party_panel.png | 隊伍名單外框 |
+| 23 | party_leader.png | 隊長標記 |
+- 原則：全部原創三國軍營風，不模仿既有遊戲；3D 生成後先給使用者看照片，再決定換不換。
+- 排行榜外框（leaderboard_frame.png）屬於之後的排行榜，第一版不用。
 
 ---
 # 下次接續（2026-11-27 收工）
@@ -874,3 +933,200 @@ Codex 版用 Part 拼裝太雜亂。改用 Roblox generate_mesh 分零件生成�
 - 披風：AI 披風太厚，分段後像木板 → 改 Beam（InfernoFx_Cape，貼圖 tools/make-cape-texture.mjs 產生 art-src/inferno/cape_beam.png，rbxassetid://106072003553126），每幀改終點與 CurveSize 做飄動。
 - 使用者看過後：金翼頭盔與 Beam 披風都不要（備份在 InfernoReview.helmet_winged_v2、tools/make-cape-texture.mjs 留著）。改回：頭盔＝舊頭盔拆出的本體＋左右牛角（helmet_shell、helmet_hornL/R，不要紅翎）；披風＝原本單片 mesh，擺動改柔和（慢 easing、跑/停 blend、多頻疊加、左右擺與扭轉）。龍頭 Scale X 0.54→0.85 加寬。
 - 龍頭「破」＝單軸拉寬造成變形；改成照網格原比例等比放大（每邊約 1.65 studs，Scale (0.756,0.579,1.148)），Offset (±0.62,0.45,0) 避開人偶肩甲。
+
+# Goal R3c — 閃電將軍＋試衣間調整滑桿（2026-11-30）
+# Constraints / decisions
+- 省 token：主 agent 不截圖（hook 擋），畫面驗收派 studio-checker；程式派 implementer；對位數值由使用者用滑桿調好貼回。
+- 參考烈火戰神結構：LookMeshes.<id>_body（generate_avatar R15+）＋ LookMeshes.<id>_set（generate_mesh 零件，Attribute Body/Offset/Rot/Scale）。
+- 閃電將軍：紫藍閃電／電弧特效用 ParticleEmitter＋Beam；獅頭肩甲 shoulder_left/right 用硬邊 low-poly 獅頭塊面；頭冠＋光環、披風。
+# Steps
+- [x] A. 裝備系統改成 outfit id（inferno/lightning）＋ lightningPreviewFx ＋ 試衣間「閃電將軍」按鈕（缺素材時只顯示特效）— worker — verify: cd roblox; npm run build
+- [x] B. 試衣間零件調整滑桿（選零件、Offset/Rot/Scale 9 軸、輸出 SetAttribute 程式碼）— worker — verify: npm run build
+- [x] C. Studio 產 lightning_body（generate_avatar）與 lightning_set（肩甲×2、頭冠、披風）— me（MCP，不截圖）
+- [~] D. studio-checker 驗收正／背／側／跑步；使用者滑桿微調後貼數值寫回模板並存檔 — checker＋使用者
+- D 驗收（11-30）：盔甲、頭盔、披風、閃電特效 OK；獅頭肩甲臉朝前（應朝外），待使用者用滑桿調 Rot Y；滑桿面板 checker 點不開（GUI 點擊不穩），待使用者手動測。烈火的 cape 特效抓 InfernoMesh_cape，滑桿 refit 後可能不跟。
+- D2（11-30）：換男性人偶（舊女版移 ServerStorage.lightning_body_female_old）；肩甲 ×1.35、Rot L180/R0；披風 Scale X 1.75；加 claw_left/right（LowerArm）；特效重寫為 Neon 鋸齒雷（boltFx.ts）＋地面電網＋衝擊環＋天雷閃光＋眼睛發光，移除光環。checker：電弧、電網、天雷、披風 YES；天雷那幀略過曝；肩甲朝向、眼睛、爪子方向 UNSURE，待使用者看。
+- Lessons：studio-checker 點不到 Studio GUI → 試衣間用 F8 開，套裝/視角用 LookPreviewGui 的 Attribute DebugOutfit / DebugView 切換。
+- Lessons（11-30）：studio-checker 不要叫它「試數值」——它會亂調（Offset 飄到腰邊）。零件朝向用 EditableMesh 讀頂點算重心偏移決定（獅頭、護臂的臉/爪都在 mesh -Z → 左 Rot Y 90、右 -90）；微調交給使用者滑桿。checker 只做 YES/NO 驗收。
+- 身體部位被零件取代：body 模板 HideParts="LeftLowerArm,RightLowerArm" → 改塗黑（不隱形）。眼睛改掛在頭盔 clone 上、用 raycast 貼到面罩表面（EYE_OFFSET 以頭盔 Size 為單位）。
+- D3（11-30）：頭盔重生成尖刺版（舊的在 ServerStorage.lightning_helmet_old），Scale ×0.8；眼睛＝面罩後方 Neon 板（helmet 屬性 EyeBacking/EyeBackingSize，EyeNeon=false），光從挖空眼縫透出；護臂換實心版、AlignJoints="Elbow,Wrist"；19 張貼圖轉藍紫重傳（原 ID 存在 PinkTextureID/PinkColorMap 屬性）；試衣間閃電套裝改冷色舞台燈（applyInfernoBase cool）。checker 最終驗收：顏色一致藍紫、眼縫藍紫、獅口電弧 YES。
+- Lessons：偏色先查燈光（試衣間舞台燈原本一律橘紅）；SurfaceAppearance.Color 染色會變黑且對 AI 零件無效，改貼圖色相才穩；眼縫位置用 EditableMesh 正面 z 掃描找挖空處最準。
+- D4（11-30 晚）：頭盔改用烈火頭盔（helmet_shell→helmet、hornL/R）＋火焰→閃電配色貼圖 109808225173595（tools/studio-tex-recv-fire2lightning.py），眼睛靠貼圖發光；拿掉 EyeBacking 發光板。checker 驗收 YES。交接摘要寫在 AGENTS.md「2026-11-30 進度」。
+# Goal R3d 頭盔主題差異（2026-11-30）
+
+## Goal
+修改烈火將軍與閃電將軍頭盔，使正面與側面輪廓、面甲和紋飾都有主題差異。
+
+## Constraints
+- 只修改兩套頭盔素材，沿用 outfit 與模板對位。保留現有成品備份，可回復。
+- 烈火採後掠火舌冠、厚眉獸炎面甲、黑鐵朱紅暗金與窄熔岩縫。閃電採上揚分叉雷冠、稜角面甲、深藍紫與窄藍白眼縫。
+- 沿用已完成的身體、肩甲、護臂、披風及特效。模型先備份至 ServerStorage，驗收後儲存本機 place。
+- 工作由實作子代理執行，獨立 studio-checker 截圖，只做 YES / NO / UNSURE 驗收。
+
+## Steps
+- [ ] worker 檢查模板、備份現有頭盔，製作兩款主題頭盔，沿用模板屬性並接入試衣間。驗證 Studio 模板、正常換裝與 refit。閃電已通過，烈火未完成，依失敗三次停止規則恢復原頭盔。
+- [ ] studio-checker 驗收兩套同角度全身與頭盔近照、側面、跑步，確認冠飾剪影明顯不同、眼縫可見、材質有暗部、與護肩有間距，完成後清除 PreviewCloseup。
+- [ ] me 審查修改與儲存狀態，執行 roblox/npm.cmd run build 與根目錄 npx.cmd vitest run，記錄結果。此輪本機既有未提交變更另行保留，push 等使用者明確說推。
+
+## Lessons learned
+- 頭盔差異須由冠飾、面甲輪廓與紋樣共同建立。近照與全身同角度驗收。
+- 第一輪 QA 未通過。烈火生成冠自帶空眼框，疊在原面罩上造成雙層眉眼，須分割移除。閃電被生成為三根直槍尖與星飾，比例過高，須改成短折線雷枝並移除星飾。
+- 第二輪烈火分割方案失敗，殘留帽殼遮住眼縫與破碎紅薄片。停止冠環分割方案，重規劃為左右獨立純火舌側飾，避免額框與面罩語義。新附件由頂點邊界量測放在眼線上方，保留原面罩的乾淨輪廓。
+- 閃電第二輪 QA 通過。兩側雷枝具大折角與藍白內線，冠高約面罩 2/3，原眼縫清楚，保留這版。Mesh 82301678314872，Texture 120387587987371。
+- 烈火獨立側飾已解決遮眼，但根部呈花狀、側面過粗。改依截面藏入根部和粗筒，只露後掠尖刃。使用者需求為兩款主題有差異，火舌為本輪自行選的方向，可採熔岩後掠刃冠，避免為自訂形狀持續重生模型。
+- 關粒子 A/B 最後複驗仍失敗。烈火耳後粗筒外露、背面側飾相互重疊，依使用者失敗三次停止規則結束此方案，恢復本輪原烈火頭盔與牛角。失敗素材保留備份，閃電採驗收通過的第二版。
+- 主代理已重跑 Roblox build（check-locals OK）與 Vitest（42 檔、821 項全過），本輪沒有修改 TypeScript。
+- 收尾已儲存 roblox/sanguo.rbxl。烈火三件原頭盔的 MeshId、TextureID、Size、全部 Attributes 與本輪初始備份逐一相同。閃電保留第二版。備份位於 ServerStorage.HelmetThemeBackup_20261130，失敗素材在 inferno_failed_active_before_restore。Studio 留在 Edit，未發佈。
+- 使用者實拍否決閃電第二版。中央大型鏤空、鹿角般細枝與重甲不協調，先前 QA 通過判斷錯誤。先恢復原閃電頭盔，再改為封閉實心額甲與短厚雷刃附件。驗收必須關閉粒子看清楚本體，正側背確認沒有開放冠環大洞、細枝鹿角或懸浮框架。
+
+## 修正步驟
+- [x] worker 恢復閃電原頭盔並儲存，確保使用者可回到原成品。
+- [ ] worker 製作封閉額甲與短厚折角雷刃，先檢查獨立幾何有無洞，再裝入套裝。
+- [ ] studio-checker 關閉粒子截正側背近照與全身，逐項確認額頭封閉、無大洞、無細枝、貼合面罩、眼睛完整可見，恢復特效及鏡頭。
+
+## 修正結果
+- 鏤空雷冠已撤除，閃電恢復原面罩與雙角並核對 Mesh、Texture、Size、全部 Attributes。失敗冠在 HelmetThemeBackup_20261130.lightning_rejected_hollow_crown_restore。
+- 新額甲第一件比例不合，未安裝。第二件 Server 可讀網格，但 Client Mesh 載入 Failure，無法可靠驗收，未採用。停止生成，專屬重設計仍未完成。
+- QA 必須先查資產載入狀態，載入失敗的佔位形體不能作為模型實際造型判斷。中央無洞也不足以判定美術合格。
+
+# Goal R3e 完整專屬頭盔重設計（2026-11-30）
+
+## Goal
+依使用者重新交辦，完成閃電與烈火兩頂主題不同、與已完成重甲配套的頭盔。
+
+## Constraints
+- 完整覆面頭盔由連續盔殼、面甲、護頰與短厚主題飾刃組成，先驗一頂閃電，再驗烈火。設計代理出規格，worker實作，studio-checker獨立截圖。
+- 額頭、顳部與後腦連續覆蓋，眼縫細窄且清楚。閃電低額雷紋與短厚折角刃，烈火獸炎眉與後掠火脊，兩款幾何辨識清楚。
+- 備份原件，沿用套裝模板屬性與既有換裝流程。保留其他成品，只存本機。主代理不截圖。
+- 同一問題失敗三次停下回報，兩次驗收失敗先記錄與重規劃。生成資產須查Client載入成功才能視覺驗收。
+
+## Steps
+- [x] design reviewer 審查原成品與失敗教訓，給兩款具體形體與短生成提示，me審查。閃電採完整實額覆面、斜削護頰、短厚後掠折角雷刃。烈火採寬獸眉、寬下顎、層疊護頸、中央三瓣低火脊。兩款整體替換面罩與雙角。
+- [ ] worker 備份、生成完整頭盔，量測對位並先接入閃電。studio-checker關粒子驗正側背與全身，確認盔殼連續、眼縫、材質、厚實輪廓與肩距。
+- [ ] worker 接入烈火，studio-checker同角度驗兩款差異、跑步、換裝與refit，恢復鏡頭與特效。
+- [ ] me 覆核完整變更，跑Roblox build與根目錄Vitest，確認本機存檔與備份狀態，記錄結果。
+
+## Lessons learned
+- 前輪附件生成留下空冠環、二次眼框與粗筒，這輪以完整戰盔設計建立連續輪廓。
+- 新閃電完整盔 Mesh 71093710340290 / Texture 101871852237122，已接入待QA。Client直接Preload資產字串回Failure，但PreloadAsync傳實際MeshPart後Mesh與Texture皆Success，GetAssetFetchStatus也Success。往後以實際Instance預載與畫面為依據，前輪單憑字串Failure的結論有限。
+
+# Goal R3f 閃電將軍頭盔 V2（外部設計稿，2026-12-01）
+## Goal
+照 art-src/lightning/helmet_v2_concept.png（Lightning General Helmet V2）做出閃電將軍頭盔，目標像概念圖約 80%。
+## Constraints / decisions
+- 拆零件分開生成再組：盔體（深色圓盔＋金邊＋護頰＋尖鼻甲＋窄藍眼縫）、額頭金獅頭、頂上金框藍閃電冠、左右藍閃電側角、紅色馬鬃（後方往後垂）。
+- 藍色閃電部分優先用 Neon／發光；紅鬃用程式小幅擺動（同披風作法），不做骨架。
+- 沿用 LookMeshes.lightning_set 模板屬性（Body/Offset/Rot/Scale）與試衣間；新零件全部先放 ServerStorage.HelmetV2_work，現役頭盔先備份，失敗可回復。
+- 主 agent 不截圖；Studio 生成派 general-purpose worker，程式派 implementer，驗收派 studio-checker（只 YES/NO，不試數值），對位由使用者滑桿微調。
+- 同一零件失敗三次停下回報；生成資產先確認 Client 載入成功再驗收（PreloadAsync 傳實際 MeshPart）。
+## Steps
+- [x] 1. 偵察：Explore 整理頭盔零件掛載程式；worker 盤點 Studio 現役閃電頭盔與 generate_mesh 能力 — Explore＋worker
+- [x] 2. me 依偵察結果寫各零件生成提示與組裝規格
+- [x] 3. worker 備份現役頭盔，生成 5 類零件、檢查載入與幾何、組裝進 lightning_set — worker
+- [x] 4. （若需要）implementer 加紅鬃擺動／Neon 閃電支援 — verify: cd roblox; npm run build
+- [ ] 5. studio-checker 關粒子驗正／左 3/4／右側／背面與全身 — checker
+- [ ] 6. 使用者滑桿微調；me 寫回數值、跑 build＋vitest、存檔
+## Lessons learned
+- 偵察（12-01）：generate_mesh 只吃文字、不能吃參考圖 → 零件提示要具體描述。現役閃電頭盔＝與烈火共用盔殼 113795315601467＋雙角，只換貼圖（R3e 完整盔未裝上）。set 零件 Scale＝頭部 Size 倍數、Offset 以頭部 Size 為單位；同一 Head 可掛多件；gearTuner 自動列出所有 MeshPart。
+- 零件名：helmet（盔殼，保留名稱給眼睛程式用）、helmet_lion、helmet_crown、helmet_boltL/R（Neon）、helmet_plume（長軸 Y、頂端支點，lightningPreviewFx 擺動）。
+- 生成（12-01）：6 件都第一次成功並裝入 lightning_set、已存檔。helmet 127417226836681/95926478139034（正面 -Z，Rot 0）、lion 121262381649631、crown 113543884419292、boltL/R 98139961675252（Neon）、plume 109943375569944（直的，沒有弧度）。備份 ServerStorage.HelmetV2_work.lightning_before_v2。Workspace 留有 5 個生成原始 Model 待清。獅頭正反面是猜的。
+- 驗收 1（12-01）：studio-checker 截圖 6 次全白（3D 視窗沒渲染進截圖），視覺項目全 UNSURE。數據：頭盔罩住頭、獅頭在前 -Z、紅鬃在後、雙閃電對稱、頂冠貼在圓頂上。Console：4 張新貼圖還在 "Asset content representation is being generated"。待使用者實看或稍後重跑。
+- 驗收 2（12-01，使用者說「像一場災難」）：最差＝頂冠（扁平、粉紅框、下面一根膚色柱子、浮在頭頂上 0.4）；紅鬃頂端是有肋紋的紅球＋奶油色領圈、太長；獅頭位置朝向對但奶油白色（貼圖可能還在處理）；左右閃電名稱裝反、離殼 0.1。盔殼可用。
+- 修正 2：重生頂冠（金框、有厚度、無柱）與紅鬃（只有髮絲、無球無領），獅頭先查貼圖色、仍白就重生金色；閃電左右互換並貼緊殼。Lessons：生成提示要明寫 no stem/no ball/no collar 與顏色禁止詞；生成後用 EditableImage 平均色相檢查配色。
+- 修正 2 結果：頂冠重生 3 次（85909542709536，真的鋸齒閃電、無柱、Z 拉厚到 0.13），但貼圖仍偏橘銅；紅鬃第 2 次合格（96847735868637，頂窄底散、紅色、長 1.0、不超過盔底）；獅頭貼圖平均色相 44° 判定金色未動；閃電左右已對調並貼殼。
+- 下一步：Workspace.HelmetShowcase 編輯模式展示台（使用者可即時看，不花看圖 token）；頂冠貼圖色相轉金（tools/studio-tex-recv-gold.py）。
+- 使用者看圖回饋（12-01，第 2 輪）：①整體太寬肥、沒殺氣 ②頂冠與側閃電不夠銳利 ③紅鬃太貼，要像披風飄起來 ④眼睛沒發光 ⑤裝飾太喜感（可愛獅頭、卡通閃電），重做。
+- 第 3 輪：盔殼 Scale ×(0.82,1.06,0.97)；頂冠／側閃電改低面數剃刀刃重生；獅頭改兇猛魔獅重生；眼睛用 EyeNeon 屬性；紅鬃後移＋後傾 25°（worker）；程式加 PLUME_BASE_LIFT 20° 與加大擺幅（implementer）。
+- Lessons：展示台人偶臉朝向與 Head.LookVector 相反，上一輪「正面」照其實是背面；截圖前先確認臉的世界方向。
+- 第 3 輪結果：盔殼 Scale (1.468,1.382,1.199)；頂冠 5 次、側閃電 6 次才得到細長匕首刃（生成器常忽略長寬比，要用 dagger blade/spike 字眼）；獅頭重生後用 Color3 偏色拉金；眼睛 EyeNeon=true 等屬性已設；紅鬃後移、Rot X -25，靜止時仍插進披風約 0.15。照片 v2r3_* 已傳使用者。備份 HelmetV2_work/*_r2。
+- 使用者第 3 輪判定：寬度 OK、獅頭 OK；匕首刃頂冠／側閃電「怪東西」不要 → 退回第 2 輪閃電、只靠 Scale 變細變長銳利化；紅鬃改放頭頂往後掃；發光眼不在盔甲眼縫 → 用貼圖＋幾何找真眼縫，Play 中量 neon 眼實際位置誤差 ≤0.02 再定案。
+- 第 4 輪結果：頂冠／側閃電退回 r2 網格，Scale X×0.6、Y×1.3；紅鬃 Offset (0.006,0.500,0.845) Rot (-55,0,0) 插在頭頂冠後方，Play 中離披風 0.55；眼縫用貼圖 UV 光柵化＋凹槽找到（中心 x±0.136、y 0.08、平的），EyeY 0.0774/Inner 0.085/Outer 0.208/Tilt 0/Height 0.066/Front 0.02，helmet CollisionFidelity=PreciseConvexDecomposition（射線才打進凹槽）；Play 實測誤差 ≤0.011。備份 *_r3。照片 v2r4_* 已傳。
+- 使用者第 4 輪：刪頂冠；遊戲裡比例比預覽「癡呆」；側閃電移到額頭上方（V 字鍬形）；紅鬃放頭頂正中。
+- Lessons：遊戲裡頭盔焊在主公方頭（約 1.32 立方），展示台用 lightning_body 瘦長頭（0.62×0.98×0.79），Scale 是按頭部尺寸逐軸乘 → 比例不同。修法：helmet* 設 OnBody=true 掛外裝身體的頭（第 5 輪驗證中）。
+- 第 5 輪結果：helmet* 全設 OnBody=true，改焊 OutfitBody.Head（0.775×1.212×0.976，與模板等比），遊戲比例＝展示台；頂冠移出（helmet_crown_removed_r4）；側閃電改額頭上方 V 字（Rot (-30,0,±22)）；紅鬃頭頂正中 Rot (-70,0,0)。遊戲眼睛紫色（EYE_COLOR c478ff）、展示台青色，未改。備份 *_r4。照片 v2r5_*（含 game_*）已傳。
+- 使用者第 5 輪：閃電左右要鏡像（同一網格只旋轉不會對稱）；照藍線放在獅頭上角往外上 ~42° 的寬 V；眼睛再斜（內低外高 ~18–20°）。第 6 輪派工：薄板繞平面內軸轉 180° 做鏡像，用頂點 x 取負比對誤差驗證。
+- 第 6 輪結果：boltL Offset (-0.649,0.916,-0.138) Rot (-26.3,-19.2,40.7)；boltR Offset (0.650,0.915,-0.092) Rot (-153.7,19.2,-139.3)（PCA 找薄板中面做鏡像，誤差平均 2.1%、最大 7.3%）；外傾 42°、無後仰；根部在獅頭上角內側 (±0.14,0.59)。眼睛 EyeTilt 0.0288、EyeY 0.063，實測斜 19°。備份 *_r5。照片 v2r6_* 已傳。
+- 使用者第 6 輪：眼睛特效很蠢（紫色厚板、邊緣與後方沒處理）→ implementer 改青藍細長漸尖光縫＋半透明光暈＋PointLight＋暗色襯板；閃電鏡像 OK 但位置錯（根部躲在獅頭後方 z -0.12）→ 往前移到獅頭上角；肩甲獅頭變大 → 等比縮到頭盔約 4/3、不穿模（worker）。
+- 截圖改派 Haiku 小工（不看圖、只回檔名），主 agent 只傳檔給使用者。
+- 第 7 輪結果：眼睛改青藍細光縫＋光暈＋暗襯板＋PointLight（implementer；我修正光暈/襯板 z 位移正負號：helmet 前方是 -Z，後方要 +Z）；閃電 Offset L (-0.668,0.837,-0.556) R (0.668,0.837,-0.506)，根部在獅頭上角、鏡像誤差 2.1%/7.6%；肩甲原本焊主公 UpperTorso（2.14×1.92×2.21），改 OnBody=true、等比 ×0.83（幾何平均為頭盔 1.32 倍），Offset (±0.7396,0.5516,0)、Rot (0,±90,0)，不穿模。備份 *_r6。
+- 使用者第 7 輪：肩甲用使用者滑桿值 L Offset (-0.61,0.17,0) Rot (0,90,0) Scale (0.77,0.50,1.03)，R 鏡像；眼睛暫時過關；閃電改回頭盔兩側（鏡像保留）。Lessons：肩甲 Offset Y 0.55 太高，貼肩位置以使用者滑桿為準，worker 不要自己推高度。
+- 第 8 輪結果：肩甲 L (-0.61,0.17,0)/(0,90,0)/(0.77,0.50,1.03)，R 鏡像，鏡像誤差 0.2%；閃電回兩側眉高：L Offset (-0.760,0.570,-0.033) Rot (-118.47,13.56,132.82)，R (0.735,0.570,-0.033) Rot (-118.47,-13.56,-132.82)，外傾 ~27°、後仰 ~10°，誤差 2.0%/7.3%，離肩甲 ≥0.36。備份 *_r7。照片 v2r8_* 已傳。
+- 第 9 輪：使用者覺得閃電頭比例與烈火不同 → helmet* 全部 Scale、Offset ×1.2（以頭中心等比放大）。備份 *_r8。照片 v2r9_* 已傳。
+- 第 10 輪：使用者近看眼睛穿幫，要求特效後方全黑。發現 Studio 仍跑舊紫色眼睛程式（LightningEyeRim）——rojo serve 沒在跑，第 7 輪眼睛改動從未同步。已加大暗襯板（EYE_BACK_LENGTH 1.35、EYE_BACK_RATIO 5）、build、啟動 rojo serve，待使用者在編輯模式按 Rojo → Connect。
+- Lessons：改 TS 後要確認 rojo serve 在跑且 Studio 已連線，否則 Play 測到的是舊程式；可用 Client 端找 LightningEyeHalo／LightningEyeRim 判斷版本。
+
+# Goal R3g 烈火將軍特效精簡（2026-12-01）
+## Constraints / decisions
+- 只留三種火：兩邊龍頭肩甲嘴巴微噴火、披風最下緣燒火、雙腳觸地處火燒；其他火特效刪除。只改 roblox/src/client/infernoPreviewFx.ts。
+- 龍嘴位置由 Studio worker 量測寫入 inferno_set.pauldron_L/R 屬性 MouthOffset（零件本地、Size 比例）／MouthDir，程式讀屬性。
+## Steps
+- [x] 1. worker 量龍嘴位置與朝向、設屬性 — verify: 左右鏡像誤差
+- [x] 2. implementer 改 infernoPreviewFx.ts — verify: cd roblox; npm run build
+- [ ] 3. 確認 Rojo 已連線（Client 端看新特效零件名），小工截圖給使用者
+- 結果：龍嘴 MouthOffset (0,-0.08,-0.48)、MouthDir (0,-0.15,-1).Unit（左右同網格，Rot ±90 自然鏡像），也寫成程式預設值；刪除肩口火、背光環、披風舊火、餘燼、煙、熔岩球火與射門火尾、舊地火與火柱；保留暖光與 Bloom。Rojo 已連線同步，已存檔。
+- 使用者：火沒氣勢 → 選 A 中等：每處三層火（芯／身／尖）＋煙＋火星、閃爍 PointLight、龍嘴每 ~3 秒吐息 0.5 秒、腳底焦痕 Neon 圓盤。build 過、Rojo 同步確認，照片 fire2_* 已傳。
+
+# Goal R3h 主公在正式對局穿外裝（開發開關，2026-12-01）
+## Constraints / decisions
+- 先做 Studio 限定開關：Workspace 屬性 DebugOutfit（"lightning"/"inferno"），server 開局時讀取寫入 SetupPlayer.outfit；正式上架路徑（擁有／購買）之後再做。
+- client render.ts makePlayer：applyLook 之後 equipInfernoArmor；每幀同步 OutfitBody 姿勢；結束時 releaseInfernoBody。
+- 第一版只上身體＋零件，對局版特效（眼睛發光、紅鬃擺動）另一步做。
+## Steps
+- [x] 1. implementer：net.ts＋match.server.ts＋render.ts 接 outfit — verify: cd roblox; npm run build
+- [ ] 2. me：設 Workspace.DebugOutfit、Play 開一場，小工截圖給使用者
+- [ ] 3. 對局版閃電特效（眼睛、紅鬃）
+- 改規格（使用者）：可選閃電／烈火 → remote SetOutfit 寫 Player 屬性 Outfit（canWearOutfit 目前＝IsStudio，日後換成擁有檢查）；試衣間加「穿上出戰」按鈕與「出戰外裝」標籤，QA 掛鉤 DebugEquip。對局姿勢同步沿用 syncInfernoBody（對局主公也是 Animator 動畫軌）。
+- 對局實測（12-01）：試衣間 DebugEquip→Outfit=lightning、標籤正確；故事第 0 關開打，Player0 有 OutfitGear（OutfitBody＋10 件 OutfitMesh），跟著主公移動，Console 無相關錯誤。未驗：主公原 avatar 是否確實隱藏（worker 查的是外層透明殼）、大招／倒地姿勢。照片 match_* 已傳。對局版特效未做。
+
+# Goal R3i 烈火將軍武器「龍炎寶刀」（2026-12-01）
+## Goal
+照 art-src/inferno/dragon_blade_concept.webp 做龍炎寶刀（紅色火紋刀身、金色鋸齒刀背、金龍頭護手、紅色鱗紋握柄、金色柄頭、紅色流蘇），刀身有火焰環繞；先在試衣間讓烈火將軍拿著；刪掉試衣間那顆熔岩球。
+## Constraints / decisions
+- 刀模型放 ReplicatedStorage.LookMeshes.inferno_weapon（MeshPart，屬性標握把位置與刀尖方向），失敗零件保留在 ServerStorage.WeaponWork。
+- 火焰特效走程式（infernoPreviewFx.ts），不烤進模型。
+- 主 agent 不看圖；截圖由小工存檔傳給使用者。
+## Steps
+- [ ] 1. Explore 查武器握持程式（試衣間與對局）；Studio worker 生成刀模型、量握把與刀尖
+- [x] 2. implementer：刪熔岩球、烈火 OutfitBody 右手握刀、刀身火焰 — verify: cd roblox; npm run build
+- [x] 3. 小工截圖給使用者
+- 刀模型（12-01）：LookMeshes.inferno_weapon Mesh 110620361040018 / Tex 97620677060180，長 4.2 studs（長軸在本地 XY 斜對角），屬性 GripOffset/BladeDir/EdgeDir/BladeStart/BladeEnd/Length；候選在 ServerStorage.WeaponWork。EdgeDir、GripOffset 信心中等。
+- 掛點：gear/InfernoBody/InfernoHandRight，握姿屬性 HoldOffset/HoldRot 給使用者調；對局裡原生劍未隱藏，之後帶進對局要處理。
+- 結果：新模組 dragonBlade.ts attachDragonBlade(gear)；刀焊 InfernoHandRight（HoldOffset/HoldRot 屬性可調）；刀身火 InfernoBladeCore/Fire/Tips/Embers＋Light＋兩條螺旋 Trail；熔岩球已刪。Play 實測刀在、球無、刀中心距手 1.5、無錯誤。照片 blade_* 已傳。待使用者看握姿與刃向。
+- 刀柄不見（12-01）：模型有刀柄（柄頭、握柄、龍頭護手佔 1431 頂點中約 800），是刀往前下指時整個刀柄埋進 InfernoBody 大腿甲。改模板屬性 HoldOffset (0.35,0.4,-0.4)、HoldRot (0,0,-14)，刀改成幾乎水平朝前；刀柄頂點在身體盒內 360/363 → 60/365（剩下多是柄頭沿前臂）。照片 blade2_* 已傳。
+- 握刀修正：上一輪 HoldOffset 讓握柄離拳 0.65。改為握柄中心在拳頭網格重心（誤差 0.0001），只搜轉角：HoldOffset (0.0077,0.0347,0.0082)、HoldRot (20,25,-50)，刀朝右前 45° 水平、刃朝下，刀頂點在大腿甲內 22/358（拳頭本身在大腿甲體積內，0 不可能）。save_place 回 NotNeeded，存檔待確認。照片 blade3_* 已傳。
+- Lessons：避穿模不能犧牲「手握住」；握持類要先鎖接觸點再只調角度。檢查身體要用可見的外裝零件（InfernoBody），不要抓到被隱藏的原始 avatar 同名零件。
+- 使用者：刀太小 → inferno_weapon Size ×1.25（4.02×3.58×1.29，長 5.25），Length 屬性同步；握法屬性不變（握柄按比例仍在拳頭）。備份 WeaponWork.inferno_weapon_before_x125，已存檔。照片 blade4_* 已傳。
+
+# Goal R3j 龍炎寶刀普攻動作（2026-12-01）
+- 動作：單手把刀橫舉到左側（另一手方向）→ 由左往右水平橫斬 → 收勢，約 0.85 秒；橫斬時拖火焰弧光。程序化（不上傳動畫資產），刀的世界方向每幀算成水平，確保「橫舉／橫揮」。
+- 新模組 bladeAttack.ts（之後對局可重用）；試衣間加「普攻」按鈕；QA 掛鉤 DebugPlay="attack"、DebugAttackPhase（0..1 定格）。
+## Steps
+- [x] 1. implementer 寫 bladeAttack.ts＋接線 — verify: cd roblox; npm run build
+- [x] 2. 小工用定格拍蓄勢／揮到一半／揮完給使用者
+- 實作：bladeAttack.ts 用 PreSimulation 覆寫 AnimationConstraint RightShoulder/RightElbow/Waist 的 Transform（2-bone IK，手目標在肩膀周圍水平圓），刀 weld C0 每幀算成水平；InfernoSlashTrail 火焰弧光；按鈕「普攻」；QA 掛鉤 DebugPlay／DebugAttackPhase。關節名稱未實測（QA 中）。
+- QA：RightShoulder/RightElbow/Waist 都是 AnimationConstraint、名稱正確；無錯誤；結束會回待機握法。DebugAttackPhase 是總長 0.85 秒的比例：蓄勢頂點 0.33、橫斬中 0.43、揮完 0.54。照片 attack2_* 已傳。
+- 使用者回饋：普攻不要蓄力、要全身動作、要有打擊感 → 重做 bladeAttack.ts：0.56 秒（0.07 小預備、0.10 快斬、0.065 命中停頓、帶過頭、回穩）；全身關節（Root 下蹲前移、Waist、Neck、左手後甩、左腳前踏、右腳後撐）；鏡頭震動、命中閃光＋火花＋衝擊環、加大火焰弧光（implementer sonnet, effort high）。
+- 普攻 v2 完成（build 過）：0.56 秒，定格比例 預備結束 0.125／命中 0.304（停頓中 0.362）／帶過頭結束 0.554；驅動 Root/Waist/Neck/左手/雙腿＋右手 IK；命中 InfernoImpactLight/Flash/Sparks/Ring、鏡頭震動 impactShake；InfernoSlashTrail 加寬＋InfernoSlashCore。風險：左腳可能陷地約 0.09、衝擊環是實心圓盤。
+- 使用者：程式擺姿勢太死板 → 改試 AI 生成動畫（generate_animation）。Studio worker 生成 3 種橫斬（A 標準踏步轉腰、B 重刀劈砍、C 快速武術），存 ReplicatedStorage.LookMeshes.inferno_anims（Animation＋Duration/ImpactTime 屬性）。之後 implementer 讓外裝身體播放、保留命中頓幀與特效。木樁與音效待使用者決定。
+- AI 動畫結果：generate_animation 同步回傳且已發佈（不用另上傳），長度固定 0.967 秒、Loop=true。slash_A 85363339716015（手沒過中線，弱）、slash_B 82240688255874（後段反向揮到身後，錯）、slash_C 93349415732022（左下往右斜斬，最接近，命中 0.68 秒）。KeyframeSequence 在 ServerStorage.AnimWork。
+- 下一步：implementer 讓外裝身體播動畫（Action4、不循環），保留頓幀／命中特效／鏡頭震動，A/B/C 可切換（DebugAttackAnim），DebugAttackPhase=2 定格在命中。
+- AI 動畫接入完成：bladeAttack 預設動畫模式（Action4 track 掛 InfernoBody Animator，不受 syncInfernoBody 影響），命中頓幀 AdjustSpeed(0) 0.065 秒＋特效＋震動；「招式」按鈕 A/B/C（預設 C）；可選 AttackHoldRot 屬性。Play 驗證無錯誤，照片 anim_{A,B,C}_{early,impact} 已傳，待使用者挑。
+- Bug（使用者）：普攻時頭盔、肩甲不動 → inferno_set 零件焊在隱藏的主公身體上，攻擊動畫只播在 InfernoBody。修法：攻擊 track 改播主公 Animator，靠 syncInfernoBody 鏡像到外裝身體（implementer 修中）。
+- Lessons：外裝零件焊在誰身上，動畫就要播在誰身上；新增動作要播在主公 Animator，讓既有鏡像帶動外裝身體。
+- 實測：攻擊播主公後頭盔肩甲會動，但主公（重定向）與 InfernoBody 姿勢不同 → 命中時頭盔偏離外裝頭 ~0.6、肩甲 >1。根治：inferno_set 全部改 OnBody=true，依待機姿勢換算 Offset/Rot/Scale 保持外觀不變（同閃電做法；worker 進行中，備份 WeaponWork.inferno_set_before_onbody）。
+- 根治完成：inferno_set 6 件（helmet_shell、hornL/R、pauldron_L/R、cape）OnBody=true，依待機換算新值，待機外觀誤差 ≤0.03；招式 C 命中與前段時頭盔／肩甲相對外裝頭／上身零偏移。刀「距手 1~2」是量刀中心非握點（刀長 5.25、握點在一端），屬正常。照片 fix2_C_* 已傳。
+- 使用者選招式 B、要再快 → bladeAttack 讀 Animation 屬性 Speed（播放倍率，頓幀後也恢復此倍率），slash_B Speed=1.4；預設招式改 B（bladeAttack／previewStage／previewUi）。build 過、Rojo 同步、已存檔，試衣間開著待使用者看。
+
+# Goal R3k 烈火將軍正式上場過關（2026-12-01）
+使用者帳號可在故事關卡穿烈火將軍出戰；比賽中拿龍炎寶刀、普攻播 slash_B；主公身高跟對手差不多；比賽有烈火特效。
+## Constraints / decisions
+- 權限：canWearOutfit = IsStudio 或 player.UserId == game.CreatorId（CreatorType User）；日後換成購買檢查。
+- 大小：LORD_HEIGHT_FACTOR 0.72 → 1.0（所有主公，試衣間同步變大；外裝依主公高度等比）。
+- 比賽特效沿用 infernoPreviewFx，抽出可給比賽用的入口（位置／面向／跑動改用比賽資料），閃電之後再做。
+- 省 token：不亂截圖；驗證派 studio-checker 回文字，給使用者的照片存 PNG。
+## Steps
+- [x] 1. implementer（effort high）：權限、大小、比賽刀＋slash_B＋特效 — verify: cd roblox; npm run build
+- [x] 1b. implementer：旋風斬刀火（InfernoMatchFx.special）、outfitGate.ts 讓擁有者在正式遊戲開試衣間
+- [x] 2. studio-checker 驗證（教學關，測試帳號流派猛將＋槍）：主公 10.55 vs 黃巾兵 9.02（含頭盔角）；龍刃在手、原生武器透明；腳火＋刀火；普攻播 slash_B（82240688255874）、頭盔跟著；無 inferno 錯誤。未驗：旋風斬（測試帳號裝的是龍騰）、倒地。照片 scratch-shots/inferno_match.png。
+- QA 技巧：選單點不動時從 client FireServer Command：chooseClass "mengjiang" → chooseStarter(shu, guanyu) → story stageId 0。
+- 既有錯誤待查：story.ts:66 getStages find(nil)；rbxassetid://203785492 型別不符。

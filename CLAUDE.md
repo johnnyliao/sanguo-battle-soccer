@@ -9,6 +9,10 @@
 - 一次最多問一個決策問題，短句白話。
 - commit 訊息不加 Co-Authored-By: Claude 那行。
 - 先列步驟並標 me/worker；跑通一次的流程（測試、截圖）交給 implementer（Haiku）。
+- **主 agent 絕對不自己截 Studio 圖**：看畫面一律派 `studio-checker`（給 YES/NO 清單，只收文字）。.claude/settings.json 有 hook 會直接擋主 agent 的 screen_capture／video_capture。
+  2026-11-29～30 烈火戰神主 agent 自己截了 79 張、從沒叫 studio-checker，對話膨脹到 41MB，嚴重浪費。
+- **截圖給使用者看、主 agent 只看文字報告**（2026-12-01）：用 tools/snap-studio.ps1 把 Studio 視窗存成 PNG（scratch-shots/），把檔案路徑給使用者；主 agent 不打開圖片。
+- 數值微調（對位、大小、角度）優先讓使用者在 Studio 裡調好貼數字，不要 AI 一輪一輪猜。
 - 背景工作啟動後 1～3 分鐘要確認有進展；長工作每幾分鐘回使用者一行進度。
 
 ## 開發環境（Windows，2026-11-24 起）

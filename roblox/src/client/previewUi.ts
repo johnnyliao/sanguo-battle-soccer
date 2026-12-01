@@ -1,14 +1,17 @@
 import { COSMETICS, lookForTier, SLOT_NAME, SLOTS, type LookMap, type Slot } from "shared/cosmetics";
 import { LORD_CLASS_INFO, type LordClass } from "shared/game/data";
 import { LORD_CLASSES } from "shared/loadout";
+import { getRemotes } from "shared/net";
 import { RANKS, rankByTier } from "shared/rank";
+import { canPickOutfit } from "./outfitGate";
 import { PART_ICON } from "./artIds";
+import type { AttackVariant } from "./bladeAttack";
+import { createGearTuner } from "./gearTuner";
 import { button, frame, GOLD, text } from "./hud";
-import { createPreviewStage } from "./previewStage";
+import { createPreviewStage, type Outfit } from "./previewStage";
 
 const Input = game.GetService("UserInputService");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
-const RunService = game.GetService("RunService");
 const Workspace = game.GetService("Workspace");
 
 const PANEL = Color3.fromRGB(21, 27, 38);
@@ -42,7 +45,7 @@ function action(parent: Instance, title: string, size: UDim2, position: UDim2, o
 }
 
 export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() => void) | undefined {
-	if (!RunService.IsStudio() || Workspace.GetAttribute("ShowroomActive") === true) return undefined;
+	if (!canPickOutfit() || Workspace.GetAttribute("ShowroomActive") === true) return undefined;
 
 	const stage = createPreviewStage();
 	const gui = new Instance("ScreenGui");
@@ -68,6 +71,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		if (closed) return;
 		closed = true;
 		connections.forEach((connection) => connection.Disconnect());
+		gearTuner.destroy();
 		stage.destroy();
 		gui.Destroy();
 		for (const [screen, enabled] of hidden) {
@@ -81,7 +85,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	let lordClass: LordClass = LORD_CLASSES[0];
 	let look = lookForTier(tier);
 	let fit: Fit | undefined;
-	let inferno = false;
+	let outfit: Outfit = "none";
 	let running = false;
 	let pointer: InputObject | undefined;
 	let drag: ((x: number) => void) | undefined;
@@ -122,20 +126,66 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	const titleBar = frame(gui, UDim2.fromScale(0.65, 0.08), UDim2.fromScale(0, 0), PANEL, 0.1);
 	const title = text(titleBar, "外觀試衣間", UDim2.fromScale(0.27, 0.66), UDim2.fromScale(0.02, 0.15));
 	title.TextColor3 = GOLD;
-	const infernoButton = action(titleBar, "烈火戰神", UDim2.fromScale(0.24, 0.66), UDim2.fromScale(0.38, 0.15), () => {
+	// Outfit toggles are mutually exclusive: pressing the active one returns to the original look.
+	const toggleOutfit = (id: Outfit): void => {
 		pointer = undefined;
 		drag = undefined;
-		inferno = !inferno;
-		stage.setInferno(inferno);
+		outfit = outfit === id ? "none" : id;
+		stage.setOutfit(outfit);
 		refreshMode();
-	});
+	};
+	const infernoButton = action(titleBar, "烈火戰神", UDim2.fromScale(0.14, 0.66), UDim2.fromScale(0.36, 0.15), () => toggleOutfit("inferno"));
 	infernoButton.Name = "InfernoPreset";
 	infernoButton.TextColor3 = GOLD;
+	const lightningButton = action(titleBar, "閃電將軍", UDim2.fromScale(0.14, 0.66), UDim2.fromScale(0.51, 0.15), () => toggleOutfit("lightning"));
+	lightningButton.Name = "LightningPreset";
+	lightningButton.TextColor3 = GOLD;
+	// QA hook (Studio MCP can't click GUI): gui:SetAttribute("DebugOutfit", "lightning"|"inferno"|"none"), ("DebugView", "front"|"side"|"back").
+	gui.GetAttributeChangedSignal("DebugOutfit").Connect(() => {
+		const id = gui.GetAttribute("DebugOutfit");
+		if (id === "none" || id === "inferno" || id === "lightning") {
+			outfit = id;
+			stage.setOutfit(outfit);
+			refreshMode();
+		}
+	});
+	gui.GetAttributeChangedSignal("DebugView").Connect(() => {
+		const view = gui.GetAttribute("DebugView");
+		if (view === "front" || view === "side" || view === "back") stage.setView(view);
+	});
+	// QA hook: any change to ("DebugRefit") re-fits the current outfit gear from its templates.
+	gui.GetAttributeChangedSignal("DebugRefit").Connect(() => {
+		if (outfit === "none") return;
+		const current = outfit;
+		stage.refitOutfit();
+		// Refit clears the gear that the outfit FX holds (helmet, shoulders), so re-equip to rebuild the FX.
+		stage.setOutfit("none");
+		stage.setOutfit(current);
+	});
 	action(titleBar, "離開（F8）", UDim2.fromScale(0.19, 0.66), UDim2.fromScale(0.79, 0.15), close);
+
+	// Battle outfit: 穿上出戰 sends the previewed outfit ("none" takes it off) to the server (player attribute Outfit, session only).
+	const OUTFIT_NAME: Record<Outfit, string> = { none: "無", inferno: "烈火將軍", lightning: "閃電將軍" };
+	const savedOutfit = game.GetService("Players").LocalPlayer.GetAttribute("Outfit");
+	const equippedLabel = text(gui, `出戰外裝：${savedOutfit === "inferno" || savedOutfit === "lightning" ? OUTFIT_NAME[savedOutfit] : "無"}`, UDim2.fromScale(0.4, 0.04), UDim2.fromScale(0.01, 0.09));
+	equippedLabel.TextColor3 = GOLD;
+	equippedLabel.Name = "EquippedOutfit";
+	const equip = (id: Outfit): void => {
+		getRemotes().SetOutfit.FireServer(id);
+		equippedLabel.Text = `出戰外裝：${OUTFIT_NAME[id]}`;
+	};
+	const equipButton = action(titleBar, "穿上出戰", UDim2.fromScale(0.12, 0.66), UDim2.fromScale(0.66, 0.15), () => equip(outfit));
+	equipButton.Name = "EquipOutfit";
+	equipButton.TextColor3 = GOLD;
+	// QA hook: gui:SetAttribute("DebugEquip", "lightning"|"inferno"|"none") equips that outfit for battle without clicking.
+	gui.GetAttributeChangedSignal("DebugEquip").Connect(() => {
+		const id = gui.GetAttribute("DebugEquip");
+		if (id === "none" || id === "inferno" || id === "lightning") equip(id);
+	});
 
 	const controls = frame(gui, UDim2.fromScale(0.65, 0.12), UDim2.fromScale(0, 0.88), PANEL, 0.1);
 	const control = (index: number, label: string, callback: () => void): TextButton =>
-		action(controls, label, UDim2.fromScale(0.114, 0.54), UDim2.fromScale(0.012 + index * 0.123, 0.08), callback);
+		action(controls, label, UDim2.fromScale(0.1, 0.54), UDim2.fromScale(0.01 + index * 0.109, 0.08), callback);
 	control(0, "正面", () => stage.setView("front"));
 	control(1, "側面", () => stage.setView("side"));
 	control(2, "背面", () => stage.setView("back"));
@@ -146,9 +196,47 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		stage.setRunning(running);
 		run.Text = running ? "停下" : "跑步";
 	});
-	const entrance = control(6, "進場", () => { if (inferno || look.entrance !== undefined) stage.play("entrance"); });
-	const goal = control(7, "進球", () => { if (inferno || look.goal !== undefined) stage.play("goal"); });
+	// QA hook: gui:SetAttribute("DebugRun", true|false) sets running the same way the 跑步 button does.
+	gui.GetAttributeChangedSignal("DebugRun").Connect(() => {
+		const value = gui.GetAttribute("DebugRun");
+		if (!typeIs(value, "boolean")) return;
+		running = value;
+		stage.setRunning(running);
+		run.Text = running ? "停下" : "跑步";
+	});
+	const entrance = control(6, "進場", () => { if (outfit !== "none" || look.entrance !== undefined) stage.play("entrance"); });
+	const goal = control(7, "進球", () => { if (outfit !== "none" || look.goal !== undefined) stage.play("goal"); });
+	control(8, "普攻", () => { if (outfit !== "none") stage.play("attack"); });
+	// QA hooks: gui:SetAttribute("DebugPlay", "attack"|"entrance"|"goal") plays that effect (set to "" first to repeat the same one);
+	// ("DebugAttackPhase", 0..1) freezes the attack animation at that phase, a negative number resumes it.
+	gui.GetAttributeChangedSignal("DebugPlay").Connect(() => {
+		const effect = gui.GetAttribute("DebugPlay");
+		if (effect === "attack" || effect === "entrance" || effect === "goal") stage.play(effect);
+	});
+	// 招式 button above 普攻: cycles the attack keyframe animation A -> B -> C. QA hook: ("DebugAttackAnim", "A"|"B"|"C").
+	const VARIANTS: AttackVariant[] = ["A", "B", "C"];
+	let variantIndex = 1;
+	const variantButton = action(gui, "招式 B", UDim2.fromScale(0.065, 0.045), UDim2.fromScale(0.573, 0.83), () => {
+		variantIndex = (variantIndex + 1) % VARIANTS.size();
+		setVariant(VARIANTS[variantIndex]);
+	});
+	variantButton.Name = "AttackVariant";
+	function setVariant(variant: AttackVariant): void {
+		variantIndex = VARIANTS.indexOf(variant);
+		stage.attackVariant(variant);
+		variantButton.Text = `招式 ${variant}`;
+	}
+	gui.GetAttributeChangedSignal("DebugAttackAnim").Connect(() => {
+		const variant = gui.GetAttribute("DebugAttackAnim");
+		if (variant === "A" || variant === "B" || variant === "C") setVariant(variant);
+	});
+	gui.GetAttributeChangedSignal("DebugAttackPhase").Connect(() => {
+		const phase = gui.GetAttribute("DebugAttackPhase");
+		stage.freezeAttack(typeIs(phase, "number") && phase >= 0 ? phase : undefined);
+	});
 	text(controls, "拖曳旋轉 · 滾輪縮放", UDim2.fromScale(0.98, 0.26), UDim2.fromScale(0.01, 0.68));
+	// Outfit-only fitting panel on the right side (sidebar is hidden in outfit mode).
+	const gearTuner = createGearTuner(gui, stage);
 
 	const sidebar = frame(gui, UDim2.fromScale(0.34, 1), UDim2.fromScale(0.66, 0), PANEL, 0.03);
 	const classButtons = LORD_CLASSES.map((cls, index) => action(sidebar, LORD_CLASS_INFO[cls].name,
@@ -238,16 +326,20 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	}
 
 	function refreshMode(): void {
-		const width = inferno ? 1 : 0.65;
-		sidebar.Visible = !inferno;
+		const armored = outfit !== "none";
+		const width = armored ? 1 : 0.65;
+		sidebar.Visible = !armored;
+		gearTuner.setVisible(armored);
 		titleBar.Size = UDim2.fromScale(width, 0.08);
 		controls.Size = UDim2.fromScale(width, 0.12);
-		dragArea.Size = UDim2.fromScale(inferno ? 1 : 0.66, 0.8);
-		title.Text = inferno ? "烈火戰神" : "外觀試衣間";
-		infernoButton.Text = inferno ? "返回原搭配" : "烈火戰神";
-		infernoButton.BackgroundColor3 = inferno ? SELECTED : BUTTON;
-		entrance.BackgroundTransparency = inferno || look.entrance !== undefined ? 0.15 : 0.65;
-		goal.BackgroundTransparency = inferno || look.goal !== undefined ? 0.15 : 0.65;
+		dragArea.Size = UDim2.fromScale(armored ? 1 : 0.66, 0.8);
+		title.Text = outfit === "inferno" ? "烈火戰神" : outfit === "lightning" ? "閃電將軍" : "外觀試衣間";
+		infernoButton.Text = outfit === "inferno" ? "返回原搭配" : "烈火戰神";
+		infernoButton.BackgroundColor3 = outfit === "inferno" ? SELECTED : BUTTON;
+		lightningButton.Text = outfit === "lightning" ? "返回原搭配" : "閃電將軍";
+		lightningButton.BackgroundColor3 = outfit === "lightning" ? SELECTED : BUTTON;
+		entrance.BackgroundTransparency = armored || look.entrance !== undefined ? 0.15 : 0.65;
+		goal.BackgroundTransparency = armored || look.goal !== undefined ? 0.15 : 0.65;
 	}
 
 	function refreshParts(resetScroll: boolean): void {
