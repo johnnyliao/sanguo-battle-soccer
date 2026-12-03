@@ -9,6 +9,11 @@ export const SHARED_ANIMS: { hit?: string; knockdown?: string; getup?: string; s
 	getup: "rbxassetid://122925511944396",
 	stun: "rbxassetid://124437077149730",
 };
+/** Lightning outfit spear clips (fitting-room preset): a looping idle and a one-shot thrust. Published R15 assets. */
+export const LIGHTNING_ANIMS = {
+	spearIdle: "rbxassetid://125213674970323",
+	spearAttack: "rbxassetid://140376871715548",
+};
 export const CHAR_ANIMS: Record<string, CharAnims | undefined> = {
 	zhangliao: { idle: "rbxassetid://140526805552945", run: "rbxassetid://104333416659621", attack: "rbxassetid://77856701004123", special: "rbxassetid://84408728492665" },
 	caocao: { idle: "rbxassetid://105817819913966", run: "rbxassetid://95464768606214", attack: "rbxassetid://77539385585321", special: "rbxassetid://92595743732508" },

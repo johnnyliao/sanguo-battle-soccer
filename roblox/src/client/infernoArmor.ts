@@ -225,9 +225,15 @@ export function equipInfernoBody(avatar: Model, gear: Folder, id = "inferno"): v
 			: new CFrame();
 		hand.CFrame = forearm.CFrame.mul(offset);
 		const weld = new Instance("Weld");
-		weld.Part0 = forearm;
 		weld.Part1 = hand;
-		weld.C0 = offset;
+		if (base === "Outfit") {
+			// Lightning-style outfits: the visible hand rides on the rig's own hand part (same rest placement), so hand IK can move it and the weapon with it.
+			weld.Part0 = gauntlet;
+			weld.C0 = gauntlet.CFrame.Inverse().mul(hand.CFrame);
+		} else {
+			weld.Part0 = forearm;
+			weld.C0 = offset;
+		}
 		weld.Parent = hand;
 		hand.Parent = body;
 	}

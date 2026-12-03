@@ -1,6 +1,6 @@
 /** Visual props and effects for the Inferno fitting-room preset. */
 import { createBladeAttack, createImpactFx, impactShake, type AttackVariant, type BladeAttack, type ImpactFx } from "./bladeAttack";
-import { attachDragonBlade } from "./dragonBlade";
+import { attachDragonBlade, weaponRoot } from "./dragonBlade";
 import { releaseInfernoBody, syncInfernoBody } from "./infernoArmor";
 import { LORD_WHIRL_TICKS } from "shared/game/sim/constants";
 import { TICK_RATE } from "shared/net";
@@ -458,7 +458,7 @@ function buildInfernoFx(avatar: Model, gear: Folder, parent: Instance, folderNam
 	const bladeRated: Rated[] = [];
 	let whirlTrailOn = (_on: boolean): void => {};
 	if (blade !== undefined) {
-		owned.push(blade);
+		owned.push(weaponRoot(blade));
 		const startAttr = blade.GetAttribute("BladeStart");
 		const endAttr = blade.GetAttribute("BladeEnd");
 		const startFrac = typeIs(startAttr, "Vector3") ? startAttr : new Vector3(0.146, -0.2575, 0);

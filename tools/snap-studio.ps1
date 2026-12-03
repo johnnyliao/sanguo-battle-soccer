@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$OutDir = 'c:\Users\Johnny\sanguo-battle-soccer\scratch-shots',
     [string]$Name,
     [switch]$Front
@@ -23,6 +23,9 @@ public static class NativeWin {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 }
 "@
 
@@ -69,14 +72,27 @@ if ($hwnd.ToInt64() -eq 0) {
     exit 1
 }
 
+$usePrint = $false
 if ($Front) {
     [void][NativeWin]::ShowWindow($hwnd, 9)   # SW_RESTORE
-    [void][NativeWin]::SetForegroundWindow($hwnd)
+    # Windows may refuse SetForegroundWindow; a synthetic ALT press lifts the foreground lock. Verify before capturing,
+    # because a screen copy of a covered window silently captures whatever is on top.
+    for ($try = 0; $try -lt 5 -and [NativeWin]::GetForegroundWindow() -ne $hwnd; $try++) {
+        [NativeWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+        [NativeWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+        [void][NativeWin]::SetForegroundWindow($hwnd)
+        Start-Sleep -Milliseconds 250
+    }
     Start-Sleep -Milliseconds 400
+    if ([NativeWin]::GetForegroundWindow() -ne $hwnd) {
+        # The user is working in another window: do not fight for focus, ask Studio to paint itself instead.
+        $usePrint = $true
+    }
 } elseif ([NativeWin]::IsIconic($hwnd)) {
     [Console]::Error.WriteLine('ERROR: Roblox Studio window is minimized. Re-run with -Front to restore it.')
     exit 1
 }
+if (-not $Front -and [NativeWin]::GetForegroundWindow() -ne $hwnd) { $usePrint = $true }
 
 $rect = Get-WindowBounds $hwnd
 $x = $rect.Left
@@ -93,14 +109,39 @@ if (-not (Test-Path -LiteralPath $OutDir)) {
 }
 $outPath = Join-Path $OutDir ($Name + '.png')
 
-$bmp = New-Object System.Drawing.Bitmap $w, $h
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-try {
-    $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
-    $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
-} finally {
-    $g.Dispose()
-    $bmp.Dispose()
+if ($usePrint) {
+    # PrintWindow renders the whole window (GetWindowRect, including the invisible resize border); crop to the DWM bounds.
+    $outer = New-Object NativeRect
+    [void][NativeWin]::GetWindowRect($hwnd, [ref]$outer)
+    $ow = $outer.Right - $outer.Left
+    $oh = $outer.Bottom - $outer.Top
+    $full = New-Object System.Drawing.Bitmap $ow, $oh
+    $fg = [System.Drawing.Graphics]::FromImage($full)
+    $hdc = $fg.GetHdc()
+    $ok = [NativeWin]::PrintWindow($hwnd, $hdc, 2)   # PW_RENDERFULLCONTENT: includes DirectX content
+    $fg.ReleaseHdc($hdc)
+    $fg.Dispose()
+    if (-not $ok) { $full.Dispose(); [Console]::Error.WriteLine('ERROR: PrintWindow failed.'); exit 1 }
+    $bmp = $full.Clone((New-Object System.Drawing.Rectangle ($x - $outer.Left), ($y - $outer.Top), $w, $h), $full.PixelFormat)
+    $full.Dispose()
+    # A covered DirectX surface can come back black: refuse to save a blank frame.
+    $lit = 0
+    for ($sy = 0; $sy -lt 10; $sy++) { for ($sx = 0; $sx -lt 10; $sx++) {
+        $c = $bmp.GetPixel([int](($sx + 0.5) * $w / 10), [int](($sy + 0.5) * $h / 10))
+        if (($c.R + $c.G + $c.B) -gt 30) { $lit++ }
+    } }
+    if ($lit -lt 10) { $bmp.Dispose(); [Console]::Error.WriteLine('ERROR: PrintWindow returned a blank frame.'); exit 1 }
+    try { $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $bmp.Dispose() }
+} else {
+    $bmp = New-Object System.Drawing.Bitmap $w, $h
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size)
+        $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $g.Dispose()
+        $bmp.Dispose()
+    }
 }
 
 $fullPath = (Resolve-Path -LiteralPath $outPath).Path
