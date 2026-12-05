@@ -11,3 +11,6 @@ roblox/r0-errors.log
 
 # Screenshots from tools/snap-studio.ps1
 scratch-shots/
+
+# anim-check 輸出（probe.json、report.md、錄影）
+anim-check-out/

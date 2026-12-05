@@ -1,6 +1,7 @@
 import type { Command, Country, Remotes, Setup, SnapPk, Snapshot } from "../shared/net";
 import { TICK_RATE } from "../shared/net";
 import { TUTORIAL_STAGE_ID } from "../shared/story";
+import { isLobbyEnabled } from "../shared/placeRole";
 import { setInputEnabled } from "./input";
 import { openShowroom } from "./showroom";
 import { setBgm } from "./bgm";
@@ -153,8 +154,12 @@ export function createHud(
 	fulltime.Visible = false;
 	text(fulltime, "比賽結束", UDim2.fromScale(0.96, 0.2), UDim2.fromScale(0.02, 0.03));
 	const finalScore = text(fulltime, "", UDim2.fromScale(0.96, 0.2), UDim2.fromScale(0.02, 0.25));
-	const rematchBtn = button(fulltime, "再來一場", UDim2.fromScale(0.42, 0.3), UDim2.fromScale(0.04, 0.55), GOLD);
-	const changeBtn = button(fulltime, "換國家", UDim2.fromScale(0.42, 0.3), UDim2.fromScale(0.54, 0.55), GREY);
+	// Lobby mode adds 返回主城 as a third button (the three share the row); otherwise the two keep their original layout.
+	const lobbyMode = isLobbyEnabled();
+	const rematchBtn = button(fulltime, "再來一場", UDim2.fromScale(lobbyMode ? 0.28 : 0.42, 0.3), UDim2.fromScale(lobbyMode ? 0.02 : 0.04, 0.55), GOLD);
+	const changeBtn = button(fulltime, "換國家", UDim2.fromScale(lobbyMode ? 0.28 : 0.42, 0.3), UDim2.fromScale(lobbyMode ? 0.36 : 0.54, 0.55), GREY);
+	const lobbyBtn = button(fulltime, "返回主城", UDim2.fromScale(0.28, 0.3), UDim2.fromScale(0.7, 0.55), GREY);
+	lobbyBtn.Visible = lobbyMode;
 
 	// Keyboard hint, non-touch devices only.
 	const hint = text(
@@ -327,6 +332,9 @@ export function createHud(
 	});
 	changeBtn.Activated.Connect(() => {
 		changeCountry();
+	});
+	lobbyBtn.Activated.Connect(() => {
+		onBackToMenu();
 	});
 
 	const onSetup = (s: Setup): void => {

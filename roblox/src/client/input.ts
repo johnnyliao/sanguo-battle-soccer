@@ -2,6 +2,7 @@ import type { ClientInput, Remotes } from "../shared/net";
 import { TouchControls } from "./touch";
 import { isActionHeld, setActionPressed, takeActionPresses, toggleCamView } from "./actionBar";
 import { mapMove } from "./camera";
+import { isLobbyEnabled } from "../shared/placeRole";
 
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
@@ -113,16 +114,23 @@ function sample(): ClientInput {
 	};
 }
 
-/** Turns off Roblox's default character controls (there are no avatars, but the touch thumbstick may still show). */
-function disableDefaultControls(): void {
+/** 開關 Roblox 預設角色控制（PlayerModule 的 Controls）。大廳走路用開，比賽中關掉避免 WASD 同時移動角色。 */
+export function setDefaultControlsEnabled(on: boolean): void {
 	pcall(() => {
 		const mod = Players.LocalPlayer.WaitForChild("PlayerScripts").WaitForChild("PlayerModule", 10);
 		if (mod === undefined) return;
 		const pm = require(mod as ModuleScript) as {
-			GetControls(this: unknown): { Disable(this: unknown): void };
+			GetControls(this: unknown): { Enable(this: unknown, on?: boolean): void; Disable(this: unknown): void };
 		};
-		pm.GetControls().Disable();
+		if (on) pm.GetControls().Enable();
+		else pm.GetControls().Disable();
 	});
+}
+
+/** Turns off Roblox's default character controls (there are no avatars, but the touch thumbstick may still show). */
+function disableDefaultControls(): void {
+	// 大廳開啟時玩家有真的角色，預設控制由 lobby.ts 依是否在比賽中開關（setDefaultControlsEnabled）。
+	if (!isLobbyEnabled()) setDefaultControlsEnabled(false);
 	pcall(() => {
 		StarterGui.SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false);
 	});

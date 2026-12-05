@@ -19,6 +19,8 @@ import { rankByTier } from "shared/rank";
 import { createOffscreenArrow, OffscreenArrow } from "./offscreenArrow";
 import { equipInfernoArmor, releaseInfernoBody, stripLordForOutfit, syncInfernoBody } from "./infernoArmor";
 import { createInfernoMatchFx, type InfernoMatchFx } from "./infernoPreviewFx";
+import { handModeFor, weaponFor } from "./warlordWeapons";
+import { createWeaponFx, hideNativeWeapon, type WeaponFx } from "./weaponFx";
 
 /** Render this many ticks (100 ms at 60 Hz) behind the newest snapshot. */
 const INTERP_DELAY_TICKS = 6;
@@ -95,8 +97,10 @@ interface PlayerView {
 	look: LookFx | undefined;
 	/** Gear folder of the full outfit body (SetupPlayer.outfit). */
 	gear: Folder | undefined;
-	/** Inferno outfit FX (fire, dragon blade, blade attack). Set only for a lord wearing the inferno outfit. */
+	/** Inferno outfit armour FX (dragon-head flames, cape and feet fire). Set only for a lord wearing the inferno outfit. */
 	infernoFx: InfernoMatchFx | undefined;
+	/** Outfit weapon (blade attack or spear thrust, weapon fire). Set for a lord whose outfit has a weapon. */
+	weaponFx: WeaponFx | undefined;
 }
 
 interface SpriteView {
@@ -303,6 +307,7 @@ export class Renderer {
 		for (const old of this.players) {
 			if (old?.gear !== undefined) releaseInfernoBody(old.gear);
 			old?.infernoFx?.destroy();
+			old?.weaponFx?.destroy();
 		}
 		this.actors.ClearAllChildren();
 		this.arrow?.destroy();
@@ -430,10 +435,9 @@ export class Renderer {
 		if (t === "goal") this.lordGoal(e);
 		if (pv !== undefined && av !== undefined) {
 			if (t === "attack" || t === "slashSwing") {
-				if (pv.infernoFx !== undefined) {
-					// Inferno lord: the dragon blade's slash animation replaces the native punch / tackle clip and weapon swing.
-					pv.infernoFx.attack();
-				} else {
+				// Blade: the slash replaces the native punch / tackle clip and weapon swing. Spear: the thrust is added on top of the native clip.
+				pv.weaponFx?.attack();
+				if (pv.weaponFx?.kind !== "blade") {
 					const tackle = t === "attack" && (e["kind"] as string | undefined) === "tackle";
 					triggerAttack(av);
 					swingMatchWeapon(av.model, tackle ? TACKLE_SWING : PUNCH_SWING);
@@ -441,10 +445,10 @@ export class Renderer {
 				}
 			} else if (t === "special") {
 				triggerSpecial(av);
-				// Inferno lord: his own special FX (the whirl's blade fire); the native weapon is never swung for him.
-				pv.infernoFx?.special(pv.specialMode);
+				// Blade lord: his own special FX (the whirl's blade fire); the native weapon is never swung for him.
+				pv.weaponFx?.special?.(pv.specialMode);
 				// Spear / glaive / axes / hammer: one scripted swing at the start of the special (Zhao Yun's thrust, the war cry chop...).
-				if (pv.infernoFx === undefined) {
+				if (pv.weaponFx?.kind !== "blade") {
 					swingMatchWeapon(av.model, SPECIAL_SWING);
 					pv.trailUntil = math.max(pv.trailUntil, os.clock() + SPECIAL_SWING + 0.15);
 				}
@@ -456,22 +460,24 @@ export class Renderer {
 	/** Kickoff entrance of the local lord: the camera pulls in on him and his entrance parts play. */
 	private startEntrance(): void {
 		const hv = this.players[this.setup?.humanIdx ?? -1];
-		if (hv === undefined || (hv.look === undefined && hv.infernoFx === undefined)) return;
+		if (hv === undefined || (hv.look === undefined && hv.infernoFx === undefined && hv.weaponFx === undefined)) return;
 		focusLord(ENTRANCE_FOCUS_SEC);
 		hv.look?.entrance();
 		hv.infernoFx?.entrance();
+		hv.weaponFx?.entrance();
 	}
 
 	/** A goal by the local lord's team: the lord's goal effects. The dragon flies from his end of the pitch to the other. */
 	private lordGoal(e: SimEventLite): void {
 		const s = this.setup;
 		const hv = this.players[s?.humanIdx ?? -1];
-		if (s === undefined || hv === undefined || (hv.look === undefined && hv.infernoFx === undefined) || e["team"] !== hv.team) return;
+		if (s === undefined || hv === undefined || (hv.look === undefined && hv.infernoFx === undefined && hv.weaponFx === undefined) || e["team"] !== hv.team) return;
 		const dir = this.getAttackDirX();
 		const fromX = dir > 0 ? 0 : s.field.w;
 		const toX = dir > 0 ? s.field.w : 0;
 		hv.look?.goal(simToWorld(fromX, s.field.d / 2, 0), simToWorld(toX, s.field.d / 2, 0));
 		hv.infernoFx?.goal();
+		hv.weaponFx?.goal();
 	}
 
 	/** Local player's drawn foot position (world studs), or undefined when he has no character on the pitch. */
@@ -591,6 +597,7 @@ export class Renderer {
 				// The lord is posed by Animator tracks (drawAvatar), so mirroring them onto the outfit body is enough.
 				if (v.gear !== undefined) syncInfernoBody(v.gear);
 				v.infernoFx?.frame(dt, foot, dirV, av.moving);
+				v.weaponFx?.frame(dt, av.moving);
 				v.head.CFrame = new CFrame(foot.add(new Vector3(0, v.height + 0.2, 0)));
 				v.aura.CFrame = new CFrame(foot.add(new Vector3(0, v.height / 2, 0)));
 			} else {
@@ -675,6 +682,7 @@ export class Renderer {
 		let look: LookFx | undefined;
 		let gear: Folder | undefined;
 		let infernoFx: InfernoMatchFx | undefined;
+		let weaponFx: WeaponFx | undefined;
 		const template = getAvatarTemplate(p.charId);
 		if (template !== undefined) {
 			avatar = makeAvatar(template, model, height, p.charId, colourOf(hex), p.weapon);
@@ -689,11 +697,15 @@ export class Renderer {
 				gear = new Instance("Folder");
 				gear.Name = "OutfitGear";
 				gear.Parent = model;
-				equipInfernoArmor(avatar.model, gear, p.outfit);
-				if (p.outfit === "inferno") {
-					// Dragon blade, fire and blade attack; the native punch / tackle clip is left to the blade attack.
-					avatar.noAttackClip = true;
-					infernoFx = createInfernoMatchFx(avatar.model, gear, this.actors);
+				equipInfernoArmor(avatar.model, gear, p.outfit, handModeFor(p.outfit));
+				if (p.outfit === "inferno") infernoFx = createInfernoMatchFx(avatar.model, gear, this.actors);
+				// The outfit's weapon (blade or spear) with its pose and FX; it stands in for the lord's own, which is hidden.
+				const weapon = weaponFor(p.outfit);
+				if (weapon !== undefined) {
+					// A blade replaces the native punch / tackle clip.
+					if (weapon.kind === "blade") avatar.noAttackClip = true;
+					hideNativeWeapon(avatar.model);
+					weaponFx = createWeaponFx(weapon, avatar.model, gear, this.actors);
 				}
 			} else if (wear !== undefined && gearClass !== undefined) {
 				applyLook(avatar.model, wear, gearClass);
@@ -706,8 +718,8 @@ export class Renderer {
 		}
 
 		let trails: Trail[] = [];
-		// The inferno lord's native weapon is hidden by its FX, so it gets no weapon trails / pose.
-		if (avatar !== undefined && infernoFx === undefined) trails = initMatchWeapon(avatar.model, p.charId, avatar.root, p.weapon);
+		// The blade lord's native weapon is hidden by its FX, so it gets no weapon trails.
+		if (avatar !== undefined && weaponFx?.kind !== "blade") trails = initMatchWeapon(avatar.model, p.charId, avatar.root, p.weapon);
 
 		const sheet = SPRITES[p.charId];
 		let sprite: SpriteView | undefined;
@@ -800,6 +812,7 @@ export class Renderer {
 			look,
 			gear,
 			infernoFx,
+			weaponFx,
 		};
 	}
 

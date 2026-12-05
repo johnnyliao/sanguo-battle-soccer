@@ -6,6 +6,8 @@ import { equipInfernoArmor, refitInfernoArmor } from "./infernoArmor";
 import type { AttackVariant } from "./bladeAttack";
 import { createInfernoPreviewFx, type InfernoPreviewFx } from "./infernoPreviewFx";
 import { createLightningPreviewFx } from "./lightningPreviewFx";
+import { handModeFor, weaponFor } from "./warlordWeapons";
+import { createWeaponFx, type WeaponFx } from "./weaponFx";
 import { createLookFx, type LookFx } from "./lookFx";
 import { applyLook } from "./rankGear";
 
@@ -31,6 +33,8 @@ export interface PreviewStage {
 	setLook(look: LookMap, lordClass: LordClass, fit?: Fit): void;
 	setInferno(active: boolean): void;
 	setOutfit(outfit: Outfit): void;
+	/** QA: weapon override (a warlordWeapons id such as "thunder_spear"); undefined restores the outfit's own weapon. Re-applies the outfit. */
+	setWeapon(id: string | undefined): void;
 	getOutfit(): Outfit;
 	getOutfitGear(): Folder | undefined;
 	getOutfitTemplates(): MeshPart[];
@@ -217,7 +221,9 @@ export function createPreviewStage(): PreviewStage {
 	let outfit: Outfit = "none";
 	let outfitGear: Folder | undefined;
 	let outfitFx: InfernoPreviewFx | undefined;
+	let weaponFx: WeaponFx | undefined;
 	let attackVariant: AttackVariant = "B";
+	let weaponOverride: string | undefined;
 	let restoreBase: (() => void) | undefined;
 	let look: LookMap = {};
 	let lordClass: LordClass | undefined;
@@ -252,6 +258,8 @@ export function createPreviewStage(): PreviewStage {
 	function clearOutfit(): void {
 		outfitFx?.destroy();
 		outfitFx = undefined;
+		weaponFx?.destroy();
+		weaponFx = undefined;
 		outfitGear?.Destroy();
 		outfitGear = undefined;
 		restoreBase?.();
@@ -301,12 +309,15 @@ export function createPreviewStage(): PreviewStage {
 			gear.Name = outfit === "inferno" ? "InfernoArmor" : "LightningArmor";
 			gear.Parent = avatar.model;
 			outfitGear = gear;
-			equipInfernoArmor(avatar.model, gear, outfit);
+			equipInfernoArmor(avatar.model, gear, outfit, handModeFor(outfit, weaponOverride));
 			outfitFx = outfit === "inferno"
 				? createInfernoPreviewFx(avatar.model, gear, folder)
 				: createLightningPreviewFx(avatar.model, gear, folder);
-			outfitFx.attackVariant?.(attackVariant);
+			const weapon = weaponFor(outfit, weaponOverride);
+			weaponFx = weapon === undefined ? undefined : createWeaponFx(weapon, avatar.model, gear, folder);
+			weaponFx?.attackVariant?.(attackVariant);
 			outfitFx.frame(0, CENTER, FACING, running);
+			weaponFx?.frame(0, running);
 			return;
 		}
 		clearOutfit();
@@ -335,12 +346,17 @@ export function createPreviewStage(): PreviewStage {
 	function playEffect(effect: Effect): void {
 		if (destroyed) return;
 		if (effect === "attack") {
-			if (outfitFx?.attack !== undefined) outfitFx.attack();
+			weaponFx?.attack();
 			return;
 		}
-		if (outfitFx !== undefined) {
-			if (effect === "entrance") outfitFx.entrance();
-			else outfitFx.goal();
+		if (outfitFx !== undefined || weaponFx !== undefined) {
+			if (effect === "entrance") {
+				outfitFx?.entrance();
+				weaponFx?.entrance();
+			} else {
+				outfitFx?.goal();
+				weaponFx?.goal();
+			}
 			return;
 		}
 		if (lookFx === undefined) {
@@ -372,6 +388,7 @@ export function createPreviewStage(): PreviewStage {
 		const trailFoot = running ? CENTER.sub(FACING.mul(0.95 + 0.75 * math.sin(elapsed * 9))) : CENTER;
 		lookFx?.frame(dt, trailFoot, FACING);
 		outfitFx?.frame(dt, CENTER, FACING, running);
+		weaponFx?.frame(dt, running);
 
 		const camera = Workspace.CurrentCamera;
 		if (camera === undefined) return;
@@ -398,7 +415,7 @@ export function createPreviewStage(): PreviewStage {
 		camera.FieldOfView = FOV;
 		let finalPose = cameraPose.add(offset).add(shakeOffset(dt));
 		// Attack impact: short high-frequency kick (offset in camera space + a little roll) on top of the preview camera.
-		const impact = outfitFx?.impactShake?.();
+		const impact = weaponFx?.impactShake?.();
 		if (impact !== undefined) finalPose = finalPose.mul(new CFrame(impact.offset)).mul(CFrame.Angles(0, 0, impact.roll));
 		camera.CFrame = finalPose;
 		camera.Focus = new CFrame(focus);
@@ -461,6 +478,14 @@ export function createPreviewStage(): PreviewStage {
 		setOutfit(nextOutfit) {
 			applyOutfit(nextOutfit);
 		},
+		setWeapon(id) {
+			if (destroyed || id === weaponOverride) return;
+			weaponOverride = id;
+			const current = outfit;
+			if (current === "none") return;
+			applyOutfit("none");
+			applyOutfit(current);
+		},
 		getOutfit() {
 			return outfit;
 		},
@@ -480,7 +505,7 @@ export function createPreviewStage(): PreviewStage {
 		refitOutfit() {
 			const current = outfit;
 			if (destroyed || avatar === undefined || current === "none" || outfitGear === undefined) return;
-			refitInfernoArmor(avatar.model, outfitGear, current);
+			refitInfernoArmor(avatar.model, outfitGear, current, handModeFor(current, weaponOverride));
 			// FX modules hold references to the old gear clones (helmet, pauldrons, cape): rebuild them too.
 			applyOutfit("none");
 			applyOutfit(current);
@@ -501,11 +526,11 @@ export function createPreviewStage(): PreviewStage {
 			playEffect(effect);
 		},
 		freezeAttack(phase) {
-			if (outfitFx?.freezeAttack !== undefined) outfitFx.freezeAttack(phase);
+			weaponFx?.freezeAttack?.(phase);
 		},
 		attackVariant(variant) {
 			attackVariant = variant;
-			outfitFx?.attackVariant?.(variant);
+			weaponFx?.attackVariant?.(variant);
 		},
 		destroy() {
 			destroy();

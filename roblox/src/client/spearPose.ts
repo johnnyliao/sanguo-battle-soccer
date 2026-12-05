@@ -1,6 +1,8 @@
-/** Two-handed standing pose for the lightning outfit's visible fists and R15+ arms. */
+/** Two-handed standing spear pose for the outfit body's visible fists and R15+ arms. The weapon and its template come from the caller. */
+import { findJoint, findLeg, hingeFrame, numberAttr, OUTFIT_HAND_LEFT, OUTFIT_HAND_RIGHT, OUTFIT_WEAPON_IDLE_WELD, OUTFIT_WEAPON_WELD, placeElbow, smooth, solveLeg, twistAbout } from "./warlordRig";
+import type { Leg, LegPose } from "./warlordRig";
+
 const RunService = game.GetService("RunService");
-const ReplicatedStorage = game.GetService("ReplicatedStorage");
 
 // Body-root coordinates at scale 1. Positive yaw aims toward the character's left.
 const GRIP_OFFSET = new Vector3(1.1, -0.6, -0.2);
@@ -61,11 +63,6 @@ interface Arm {
 
 type ArmPose = [shoulder: CFrame, elbow: CFrame, wrist: CFrame];
 
-function findJoint(body: Model, name: string): AnimationConstraint | undefined {
-	const joint = body.FindFirstChild(name, true);
-	return joint?.IsA("AnimationConstraint") ? joint : undefined;
-}
-
 interface TorsoJoint {
 	joint: AnimationConstraint;
 	base: Attachment;
@@ -81,7 +78,7 @@ function findArm(body: Model, side: "Right" | "Left"): Arm | undefined {
 	const shoulder = findJoint(body, `${side}Shoulder`);
 	const elbow = findJoint(body, `${side}Elbow`);
 	const wrist = findJoint(body, `${side}Wrist`);
-	const fist = body.FindFirstChild(`OutfitHand${side}`);
+	const fist = body.FindFirstChild(side === "Right" ? OUTFIT_HAND_RIGHT : OUTFIT_HAND_LEFT);
 	const fistWeld = fist?.FindFirstChildWhichIsA("Weld");
 	if (shoulder === undefined || elbow === undefined || wrist === undefined || fistWeld === undefined) return undefined;
 	const shoulderBase = shoulder.Attachment0;
@@ -125,16 +122,6 @@ function armReach(arm: Arm): number {
 	return (arm.upperToElbow.Position.Magnitude + arm.elbowToWrist.Position.Magnitude + arm.fistToWrist.Position.Magnitude) * REACH_MARGIN;
 }
 
-function numberAttr(source: Instance | undefined, name: string, fallback: number): number {
-	const value = source?.GetAttribute(name);
-	return typeIs(value, "number") ? value : fallback;
-}
-
-function smooth(t: number): number {
-	const c = math.clamp(t, 0, 1);
-	return c * c * (3 - 2 * c);
-}
-
 /** Rear grip offset along the shaft (studs at scale 1): pulls back, thrusts out to `reach`, then returns. u runs 0..1. */
 function thrustOffset(u: number, back: number, reach: number): number {
 	if (u < 0.27) return -back * smooth(u / 0.27);
@@ -161,36 +148,6 @@ function fistAt(shaft: CFrame, point: Vector3, toElbow: Vector3, contact: Vector
 	// is turned so the forearm points from the elbow: the hand then sits on the wrist as in the rig's rest pose.
 	const rotation = hingeFrame(back, toElbow).mul(hingeFrame(Vector3.zAxis, foreRest.mul(-1)).Inverse());
 	return new CFrame(point).mul(rotation).mul(CFrame.Angles(tilt, 0, 0)).mul(new CFrame(contact.mul(-1)));
-}
-
-function placeElbow(shoulder: CFrame, target: Vector3, pole: Vector3, upper: number, lower: number): { elbow: Vector3; wrist: Vector3 } {
-	const toWrist = target.sub(shoulder.Position);
-	const distance = math.clamp(toWrist.Magnitude, math.abs(upper - lower) + EPSILON, upper + lower - EPSILON);
-	const along = toWrist.Magnitude >= EPSILON ? toWrist.Unit : shoulder.LookVector;
-	const toPole = pole.sub(shoulder.Position);
-	const bend = toPole.sub(along.mul(toPole.Dot(along)));
-	const fallback = math.abs(along.X) < 0.9 ? Vector3.xAxis : Vector3.yAxis;
-	const outward = bend.Magnitude >= EPSILON ? bend.Unit : fallback.sub(along.mul(fallback.Dot(along))).Unit;
-	const cosBend = math.clamp((upper * upper + distance * distance - lower * lower) / (2 * upper * distance), -1, 1);
-	const upperDir = along.mul(cosBend).add(outward.mul(math.sqrt(1 - cosBend * cosBend)));
-	return {
-		elbow: shoulder.Position.add(upperDir.mul(upper)),
-		wrist: shoulder.Position.add(along.mul(distance)),
-	};
-}
-
-/** Signed twist angle (radians) of a rotation about a unit axis (swing-twist split). */
-function twistAbout(rotation: CFrame, axis: Vector3): number {
-	const [rotAxis, angle] = rotation.ToAxisAngle();
-	const along = rotAxis.Dot(axis) * math.sin(angle / 2);
-	return 2 * math.atan2(along, math.cos(angle / 2));
-}
-
-/** Rotation whose first axis is `limb` and second axis is `axis` made orthogonal to it. */
-function hingeFrame(limb: Vector3, axis: Vector3): CFrame {
-	const side = axis.sub(limb.mul(axis.Dot(limb)));
-	const second = side.Magnitude >= EPSILON ? side.Unit : (math.abs(limb.X) < 0.9 ? Vector3.xAxis : Vector3.yAxis).Cross(limb).Unit;
-	return CFrame.fromMatrix(Vector3.zero, limb, second);
 }
 
 function solveArm(arm: Arm, pose: ArmPose, shaft: CFrame, point: Vector3, contact: Vector3, pole: Vector3, shoulderOverride?: CFrame, flip = false, tilt = 0): ArmPose {
@@ -244,78 +201,26 @@ function solveArm(arm: Arm, pose: ArmPose, shaft: CFrame, point: Vector3, contac
 	];
 }
 
-interface Leg {
-	hip: AnimationConstraint;
-	knee: AnimationConstraint;
-	ankle: AnimationConstraint;
-	foot: BasePart;
-	upperToKnee: CFrame;
-	kneeToAnkle: CFrame;
-}
-
-type LegPose = [hip: CFrame, knee: CFrame, ankle: CFrame];
-
-function findLeg(body: Model, side: "Right" | "Left"): Leg | undefined {
-	const hip = findJoint(body, `${side}Hip`);
-	const knee = findJoint(body, `${side}Knee`);
-	const ankle = findJoint(body, `${side}Ankle`);
-	const foot = ankle?.Attachment1?.Parent;
-	if (hip === undefined || knee === undefined || ankle === undefined || !foot?.IsA("BasePart")) return undefined;
-	const [hipEnd, kneeBase, kneeEnd, ankleBase] = [hip.Attachment1, knee.Attachment0, knee.Attachment1, ankle.Attachment0];
-	if (hipEnd === undefined || kneeBase === undefined || kneeEnd === undefined || ankleBase === undefined || ankle.Attachment1 === undefined) return undefined;
-	const upperToKnee = hipEnd.CFrame.ToObjectSpace(kneeBase.CFrame);
-	const kneeToAnkle = kneeEnd.CFrame.ToObjectSpace(ankleBase.CFrame);
-	if (upperToKnee.Position.Magnitude < EPSILON || kneeToAnkle.Position.Magnitude < EPSILON) return undefined;
-	return { hip, knee, ankle, foot, upperToKnee, kneeToAnkle };
-}
-
-/** Two-bone leg IK: the ankle reaches footGoal's ankle point, the knee is a pure hinge pointing at the pole, and the foot keeps footGoal's rotation. */
-function solveLeg(leg: Leg, hipBase: CFrame, footGoal: CFrame, pole: Vector3): LegPose {
-	const upper = leg.upperToKnee.Position.Magnitude;
-	const lower = leg.kneeToAnkle.Position.Magnitude;
-	const ankleAttach = leg.ankle.Attachment1!.CFrame;
-	const ankleGoal = footGoal.mul(ankleAttach);
-	const placement = placeElbow(hipBase, ankleGoal.Position, pole, upper, lower);
-	const upperDir = placement.elbow.sub(hipBase.Position).Unit;
-	const lowerDir = placement.wrist.sub(placement.elbow).Unit;
-	const geo = upperDir.Cross(lowerDir);
-	const toPole = pole.sub(placement.elbow);
-	const poleSide = toPole.sub(upperDir.mul(toPole.Dot(upperDir)));
-	const poleHinge = poleSide.Magnitude >= EPSILON ? upperDir.Cross(poleSide.Unit.mul(-1)) : geo;
-	const weight = math.clamp(geo.Magnitude / 0.2, 0, 1);
-	const blended = (geo.Magnitude >= EPSILON ? geo.Unit.mul(weight) : Vector3.zero).add(poleHinge.mul(1 - weight));
-	const hinge = blended.Magnitude >= EPSILON ? blended.Unit : poleHinge;
-	// Rest legs are nearly straight, so the rest hinge falls back to the attachment's -X (a knee bends the shin backward).
-	const restUpper = leg.upperToKnee.Position.Unit;
-	const restLower = leg.upperToKnee.Rotation.mul(leg.kneeToAnkle.Position.Unit);
-	const restCross = restUpper.Cross(restLower);
-	const hingeUpper = restCross.Magnitude >= 0.05 ? restCross.Unit : leg.upperToKnee.RightVector.mul(-1);
-	const hingeKnee = leg.upperToKnee.Rotation.Inverse().mul(hingeUpper);
-	const hipEnd = new CFrame(hipBase.Position).mul(hingeFrame(upperDir, hinge).mul(hingeFrame(restUpper, hingeUpper).Inverse()));
-	const kneeBase = hipEnd.mul(leg.upperToKnee);
-	const kneeEnd = new CFrame(kneeBase.Position).mul(hingeFrame(lowerDir, hinge).mul(hingeFrame(leg.kneeToAnkle.Position.Unit, hingeKnee).Inverse()));
-	const ankleBase = kneeEnd.mul(leg.kneeToAnkle);
-	return [hipBase.ToObjectSpace(hipEnd), kneeBase.ToObjectSpace(kneeEnd), ankleBase.Rotation.ToObjectSpace(ankleGoal.Rotation)];
-}
-
-export interface LightningSpearPose {
+export interface SpearPose {
 	setIdle(active: boolean): void;
 	thrust(): void;
 	isThrusting(): boolean;
 	destroy(): void;
 }
 
-export function createLightningSpearPose(gear: Folder, spear: BasePart): LightningSpearPose | undefined {
-	const body = gear.FindFirstChild("OutfitBody");
-	if (!body?.IsA("Model")) return undefined;
+/**
+ * `body` is the outfit body rig (gear's OUTFIT_BODY clone), `spear` the weapon clone welded to the right hand (OUTFIT_WEAPON_WELD),
+ * `template` the weapon's LookMeshes entry (TwoHand*, Thrust*, LungeCapeLift attributes; TwoHandFist* and ThrustSeconds too).
+ */
+export function createSpearPose(gear: Folder, body: Model, spear: BasePart, template: Instance | undefined): SpearPose | undefined {
 	const root = body.FindFirstChild("HumanoidRootPart");
-	const handWeld = spear.FindFirstChild("InfernoBladeWeld");
+	const handWeld = spear.FindFirstChild(OUTFIT_WEAPON_WELD);
 	// The outfit's gloves are oversized black blocks that swallow the shaft. Shrink both about the wrist (glove, glove weld
 	// and the spear's contact point scale together) before the arms are measured; destroy() restores them.
-	const fistScale = numberAttr(ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild("lightning_weapon"), "TwoHandFistScale", FIST_SCALE);
+	const fistScale = numberAttr(template, "TwoHandFistScale", FIST_SCALE);
 	const fistRestore: (() => void)[] = [];
 	for (const side of ["Right", "Left"]) {
-		const fist = body.FindFirstChild(`OutfitHand${side}`);
+		const fist = body.FindFirstChild(side === "Right" ? OUTFIT_HAND_RIGHT : OUTFIT_HAND_LEFT);
 		// The bare glove is near-black untextured metal that vanishes against the dark shaft; paint it like the claw
 		// gauntlet on the same forearm so the grip reads as an armoured fist.
 		// Same colour as the claw made fist and gauntlet merge into one blob, so the fist gets a darker steel tone
@@ -323,7 +228,7 @@ export function createLightningSpearPose(gear: Folder, spear: BasePart): Lightni
 		const claw = gear.FindFirstChild(`OutfitMesh_claw_${side.lower()}`);
 		if (fist?.IsA("BasePart") && claw?.IsA("BasePart")) {
 			const [color, material] = [fist.Color, fist.Material];
-			const tint = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild("lightning_weapon")?.GetAttribute("TwoHandFistColor");
+			const tint = template?.GetAttribute("TwoHandFistColor");
 			fist.Color = typeIs(tint, "Color3") ? tint : FIST_COLOR;
 			fist.Material = Enum.Material.SmoothPlastic;
 			fistRestore.push(() => {
@@ -366,9 +271,8 @@ export function createLightningSpearPose(gear: Folder, spear: BasePart): Lightni
 	const leftReach = armReach(left);
 	const rightContact = handWeld.C0.Position;
 	const leftContact = new Vector3(-rightContact.X, rightContact.Y, rightContact.Z);
-	const template = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild("lightning_weapon");
 	const idleWeld = new Instance("Weld");
-	idleWeld.Name = "LightningSpearIdleWeld";
+	idleWeld.Name = OUTFIT_WEAPON_IDLE_WELD;
 	idleWeld.Part0 = root;
 	idleWeld.Part1 = spear;
 	idleWeld.C1 = handWeld.C1;
@@ -384,11 +288,11 @@ export function createLightningSpearPose(gear: Folder, spear: BasePart): Lightni
 	const probeRightContact = new Instance("Attachment");
 	probeRightContact.Name = "ProbeContact";
 	probeRightContact.Position = rightContact;
-	probeRightContact.Parent = body.FindFirstChild("OutfitHandRight");
+	probeRightContact.Parent = body.FindFirstChild(OUTFIT_HAND_RIGHT);
 	const probeLeftContact = new Instance("Attachment");
 	probeLeftContact.Name = "ProbeContact";
 	probeLeftContact.Position = leftContact;
-	probeLeftContact.Parent = body.FindFirstChild("OutfitHandLeft");
+	probeLeftContact.Parent = body.FindFirstChild(OUTFIT_HAND_LEFT);
 	let idle = false;
 	let thrustStart = -math.huge;
 	let savedRight: ArmPose | undefined;

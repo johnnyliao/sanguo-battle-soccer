@@ -273,6 +273,54 @@ export function buildPlayerTeam(profile: Profile, lord: CharacterDef, teamSize: 
 	return checkTeam(team, teamSize, "player");
 }
 
+/** One human lord of a party: his lordDef (built with the leader's country) and his class (decides his preferred slot). */
+export interface PartyLord {
+	lord: CharacterDef;
+	lordClass: LordClass;
+}
+
+/**
+ * Player team of a party story match. lords[0] is the leader: the team starts as his buildPlayerTeam lineup (his generals,
+ * soldiers, the leader at lordSlot(his class)). Every other member then takes his own lordSlot when no lord holds it;
+ * otherwise the first slot (formation order) that is not a lord's and not the goal; the goal slot only as a last resort.
+ * The general or soldier who stood in a taken slot is dropped. humanIdx[i] is the team slot of lords[i] (aligned).
+ */
+export function buildPartyTeam(
+	leaderProfile: Profile,
+	lords: PartyLord[],
+	teamSize: number,
+): { team: CharacterDef[]; humanIdx: number[] } {
+	if (lords.size() === 0) error("teamBuilder: party without lords");
+	if (lords.size() > teamSize) error(`teamBuilder: ${lords.size()} lords do not fit in a team of ${teamSize}`);
+	const roles = rolesFor(teamSize);
+	const team = buildPlayerTeam(leaderProfile, lords[0].lord, teamSize);
+	const humanIdx: number[] = [lordSlot(lords[0].lordClass, teamSize)];
+	for (let k = 1; k < lords.size(); k++) {
+		let slot = lordSlot(lords[k].lordClass, teamSize);
+		if (humanIdx.includes(slot)) {
+			slot = -1;
+			for (let i = 0; i < roles.size(); i++) {
+				if (!humanIdx.includes(i) && roles[i] !== "GK") {
+					slot = i;
+					break;
+				}
+			}
+			if (slot < 0) {
+				for (let i = 0; i < roles.size(); i++) {
+					if (!humanIdx.includes(i)) {
+						slot = i;
+						break;
+					}
+				}
+			}
+			if (slot < 0) error("teamBuilder: no free slot for party member");
+		}
+		team[slot] = withRole(lords[k].lord, roles[slot]);
+		humanIdx.push(slot);
+	}
+	return { team, humanIdx };
+}
+
 /** Slot for a boss: a free slot whose role matches its natural role; else the first free slot that is not the last. */
 function pickBossSlot(taken: Map<number, CharacterDef>, roles: Role[], natural: Role): number {
 	for (let i = 0; i < roles.size(); i++) {

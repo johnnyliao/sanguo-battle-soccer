@@ -59,7 +59,9 @@ export type Command =
 	/** Picks a cosmetic part for one slot (id "none" = wear nothing there). Refused during a story match. */
 	| { cmd: "cosmetic"; slot: Slot; id: string }
 	/** Turns auto on and clears every hand pick ("自動穿最新"). Refused during a story match. */
-	| { cmd: "cosmeticAuto" };
+	| { cmd: "cosmeticAuto" }
+	/** 離開比賽回大廳：伺服器結束該玩家的比賽並清掉玩家屬性 InMatch。 */
+	| { cmd: "leaveMatch" };
 
 /** The lord's weapon (matches the sim's CharacterDef.weapon). */
 export type LordWeapon = "sword" | "spear" | "fan";
@@ -111,6 +113,8 @@ export interface StoryResult {
 	recruited?: string; // charId, only when newly recruited by this result
 	chapterClear: boolean;
 	rankUp?: { from: number; to: number }; // rank tiers (shared/rank.ts), only when this result crosses a rank
+	helper?: boolean; // party only: this member had not unlocked the stage, so he got only base xp/coins (no progress, recruit or loot)
+	partyNames?: string[]; // party only: display names of all humans in the match
 }
 
 export interface SnapPlayer {

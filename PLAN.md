@@ -1,3 +1,24 @@
+# Goal（2026-12-03 將軍動作整合）
+動作跟著武器走、將軍只是外觀：刀的動作做一次，烈火／閃電誰拿刀都能用；槍同理。以後烈火可拿槍、閃電可拿刀。
+
+# Constraints / decisions
+- 已確認：inferno_body 與 lightning_body 骨架完全相同（16 部位、37 Bone、15 AnimationConstraint，名稱與階層一致），只差網格胖瘦（閃電軀幹手臂較細、腿較長）。
+- 武器資產：LookMeshes.inferno_weapon＝龍炎寶刀（blade），lightning_weapon＝長槍（spear）；握法屬性（HoldOffset/HoldRot…）在武器上。
+- 共用 IK 已抽到 roblox/src/client/warlordRig.ts（findArm/solveArm 因刀槍握法不同各自保留）。
+- 姿勢程式不得出現將軍名稱；武器選擇集中在一張表（outfit→weapon），換武器只改一行。
+
+# Steps
+- [x] 1. 抽共用 IK 到 warlordRig.ts — verify: npm run build（PASS）
+- [x] 2. 通用命名：身體/手/武器 weld 改成 Outfit* 通用名，姿勢程式改收 body、weapon 參數 — files: infernoSlashPose→bladePose、lightningSpearPose→spearPose、dragonBlade、lightningPreviewFx、bladeAttack、render、previewStage — verify: npm run build
+- [x] 3. 武器表＋依武器種類分派姿勢（試穿＋比賽）— verify: build
+- [ ] 4.（數據已過：4 組合握持＋出招 OK；待使用者看圖、比賽中閃電持槍未驗）交叉驗證：閃電拿刀、烈火拿槍，anim-check 看手握住、不穿模；握點若因手大小不同跑掉，改成依身體 HandScale 修正 — verify: anim-check + 使用者看圖
+
+# Lessons learned
+- 手部焊法不同：烈火的手焊在前臂（id==="inferno"），閃電的手焊在骨架手部（IK 可動）。烈火拿槍時 spearPose 的 findArm 會失敗而停用 → 步驟 3 要統一手部焊法。
+- 龍炎寶刀 2026-12-03 放大 1.5 倍（Studio 模板 Size；原尺寸存在屬性 SizeBefore15x）。
+
+---
+
 # Goal
 關羽大招改為「騎士衝擊」：3 秒無敵、撞到敵人撞飛倒地、可帶球衝進球門線（門框內）直接得分、也可按攻擊遠射；火龍特效在關羽身上，不在球上。AI 更常放大招。做完 commit、push main、部署 gh-pages、正式網址 e2e，通知使用者。
 
@@ -690,15 +711,22 @@ Roblox 版遊戲場地真的放大 1.5 倍（sim FIELD 1200×260 → 1800×390�
 - 地圖 A：先用方塊排出格局（灰盒），流程跑通後再換美術。
 - 預設（沒問使用者，有異議再改）：隊員斷線 → 他的主公改由 AI 操控，照樣結算給還在場的人；隊長離開 → 下一位隊員接任隊長；快速比賽保留在本機模式。
 
+## 實作決定（2026-12-02 開工）
+- 主城位置：LOBBY_ORIGIN (0,0,-600)，地面 220×240，南邊（+Z）營門；格局資料在 shared/lobbyLayout.ts（錨點名稱＝之後美術模型名稱）。
+- 美術掛勾：ServerStorage.LobbyArt/<錨點名> 有模型就放到錨點並拿掉該錨點灰盒；3D 由 Studio AI 生成存在 rbxl 裡。2D（第 5 批）先留空，等使用者給圖再接 ART5。
+- 主城裡玩家用真的 Character（LoadCharacter＋主公 HumanoidDescription），鏡頭在主城用 Custom、比賽中改回 Scriptable；比賽中凍結主城角色。
+
 ## 步驟（晚點實作）
-- [ ] L1. 地點角色：shared/placeRole.ts — getPlaceRole(): 'lobby'|'match'|'local'（RunService:IsStudio() 一律 local；PlaceId 對照表留空，等發佈後填）— files: placeRole.ts（新）— verify: build — worker
-- [ ] L2. 主城灰盒地圖：方塊排出營門、廣場、出生點、出征台、主公營帳、預留空地（名將殿、擂台、排行榜、PvP 排隊台）；每個點放具名錨點（Folder Lobby/Anchors），之後換美術只換模型不改程式 — files: client 或 server lobbyMap.ts（新）— verify: studio-checker（走得到、出征台／營帳有提示）— me 定格局尺寸，worker 實作
-- [ ] L3. 主公在主城走動：玩家角色＝主公造型（沿用 lordAvatar），頭上稱號 BillboardGui（流派＋等級，所有人看得到）；營帳 ProximityPrompt 開現有營帳頁 — files: lobby.client.ts（新）、lordAvatar.server.ts、storyUi.ts — verify: studio-checker — worker
-- [ ] L4. 組隊（伺服器）：party.server.ts — invite／accept／decline／leave／kick，隊長、最多 5 人、邀請 30 秒逾時、同時只屬於一隊、隊長離開換人；全部檢查在伺服器做（不信任 client）— files: party.server.ts（新）、net.ts — verify: vitest 純邏輯測試（party 狀態機抽成 shared/partyLogic.ts）＋Studio 2 玩家測試（Test → Clients and Servers）— me 寫規格，worker 實作
-- [ ] L5. 組隊介面：點其他玩家 → 「邀請組隊」；收到邀請跳卡片（接受／拒絕）；左側隊伍名單（頭像、等級、隊長標記、離隊）— files: partyUi.ts（新）— verify: studio-checker 2 玩家 — worker
-- [ ] L6. 出征台：隊長走上去開關卡地圖（沿用 storyUi 地圖，用隊長進度）；人數選項過濾掉小於隊伍人數的；隊員看到「等待隊長選關」；單人照舊 — files: storyUi.ts、match.server.ts — verify: studio-checker — worker
-- [ ] L7. 多真人比賽：MatchInstance 從「一位擁有者」改成「多位真人」（每人各自的 humanIdx、輸入、快照廣播給全隊）；teamBuilder 組隊陣容（全隊主公＋隊長武將補滿）；斷線改 AI — files: matchInstance.ts、match.server.ts、teamBuilder.ts — verify: 單人 golden／故事關照常；Studio 2 玩家打完一關 — me 設計，worker（effort high）
-- [ ] L8. 多人結算：照進度規則 A 各自結算、各自存檔；結算畫面顯示每人拿到什麼（幫打的人標「幫打」）— files: match.server.ts 結算處、storyUi.ts — verify: Studio 2 玩家（一人進度落後）— worker
+- 2026-12-02 Studio 2 玩家實測：組隊、隊長出征、同場、各自結算 OK。場景殘留 Baseplate 會和地面重疊閃爍，lobbyMap 開局移除。Studio 測試用 Workspace 屬性 DebugQuickStart=N 跳過新手。
+- 注意：vitest 在 Git Bash 會報 "reading config" 假失敗，請用 PowerShell 跑。
+- [x] L1. 地點角色：shared/placeRole.ts — getPlaceRole(): 'lobby'|'match'|'local'（RunService:IsStudio() 一律 local；PlaceId 對照表留空，等發佈後填）— files: placeRole.ts（新）— verify: build — worker
+- [x] L2. 主城灰盒地圖：方塊排出營門、廣場、出生點、出征台、主公營帳、預留空地（名將殿、擂台、排行榜、PvP 排隊台）；每個點放具名錨點（Folder Lobby/Anchors），之後換美術只換模型不改程式 — files: client 或 server lobbyMap.ts（新）— verify: studio-checker（走得到、出征台／營帳有提示）— me 定格局尺寸，worker 實作
+- [x] L3. 主公在主城走動：玩家角色＝主公造型（沿用 lordAvatar），頭上稱號 BillboardGui（流派＋等級，所有人看得到）；營帳 ProximityPrompt 開現有營帳頁 — files: lobby.client.ts（新）、lordAvatar.server.ts、storyUi.ts — verify: studio-checker — worker
+- [x] L4. 組隊（伺服器）：party.server.ts — invite／accept／decline／leave／kick，隊長、最多 5 人、邀請 30 秒逾時、同時只屬於一隊、隊長離開換人；全部檢查在伺服器做（不信任 client）— files: party.server.ts（新）、net.ts — verify: vitest 純邏輯測試（party 狀態機抽成 shared/partyLogic.ts）＋Studio 2 玩家測試（Test → Clients and Servers）— me 寫規格，worker 實作
+- [x] L5. 組隊介面：點其他玩家 → 「邀請組隊」；收到邀請跳卡片（接受／拒絕）；左側隊伍名單（頭像、等級、隊長標記、離隊）— files: partyUi.ts（新）— verify: studio-checker 2 玩家 — worker
+- [x] L6. 出征台：隊長走上去開關卡地圖（沿用 storyUi 地圖，用隊長進度）；人數選項過濾掉小於隊伍人數的；隊員看到「等待隊長選關」；單人照舊 — files: storyUi.ts、match.server.ts — verify: studio-checker — worker
+- [x] L7. 多真人比賽：MatchInstance 從「一位擁有者」改成「多位真人」（每人各自的 humanIdx、輸入、快照廣播給全隊）；teamBuilder 組隊陣容（全隊主公＋隊長武將補滿）；斷線改 AI — files: matchInstance.ts、match.server.ts、teamBuilder.ts — verify: 單人 golden／故事關照常；Studio 2 玩家打完一關 — me 設計，worker（effort high）
+- [x] L8. （結算按鈕列置中、幫打／隊伍標示 2026-12-02）多人結算：照進度規則 A 各自結算、各自存檔；結算畫面顯示每人拿到什麼（幫打的人標「幫打」）— files: match.server.ts 結算處、storyUi.ts — verify: Studio 2 玩家（一人進度落後）— worker
 - [ ] L9. 傳送（只在正式 place 生效）：主城 ReserveServer＋TeleportAsync 整隊；關卡、人數、隊員名單**寫在 MemoryStore（以 reserved server 為 key），不靠 TeleportData**（TeleportData 經過 client，可被竄改）；比賽 place 讀 MemoryStore、等全員到齊（逾時 AI 補）、開賽；打完整隊傳回主城並保留隊伍；傳送失敗重試＋提示 — files: teleport.server.ts（新）、match.server.ts — verify: 發佈後實測 — me（信任邊界）
 - [ ] L10. 發佈：使用者在 Studio 建第二個 place（同一個 universe），填 PlaceId 對照表；手機＋電腦實測組隊出征一輪 — 使用者＋me
 - [ ] L11. 換美術：照下方美術清單把灰盒換成模型 — worker（生成）＋使用者驗收
@@ -1130,3 +1158,117 @@ Codex 版用 Part 拼裝太雜亂。改用 Roblox generate_mesh 分零件生成�
 - [x] 2. studio-checker 驗證（教學關，測試帳號流派猛將＋槍）：主公 10.55 vs 黃巾兵 9.02（含頭盔角）；龍刃在手、原生武器透明；腳火＋刀火；普攻播 slash_B（82240688255874）、頭盔跟著；無 inferno 錯誤。未驗：旋風斬（測試帳號裝的是龍騰）、倒地。照片 scratch-shots/inferno_match.png。
 - QA 技巧：選單點不動時從 client FireServer Command：chooseClass "mengjiang" → chooseStarter(shu, guanyu) → story stageId 0。
 - 既有錯誤待查：story.ts:66 getStages find(nil)；rbxassetid://203785492 型別不符。
+
+# Goal R3l 閃電將軍武器「暴雷長槍」（2026-12-02）
+## Goal
+照 art-src/lightning/thunder_spear_concept.png 做暴雷長槍（冰藍水晶槍頭帶雷紋、金色獅頭吞口＋藍眼、兩側金色叉刃、紅纓、深藍槍桿＋金箍＋皮革纏握、金色三叉槍鐏），槍身有藍白電弧；先在試衣間讓閃電將軍拿著。
+## Constraints / decisions
+- 照 R3i 模式：模板 ReplicatedStorage.LookMeshes.lightning_weapon（MeshPart，屬性 GripOffset/BladeDir/EdgeDir/BladeStart/BladeEnd/Length/HoldOffset/HoldRot），候選與備份放 ServerStorage.WeaponWork。
+- 電弧特效走程式，不烤進模型。主 agent 不看圖。握持先鎖握點在拳頭，再只調角度。
+## Steps
+- [x] 1. Studio worker：generate_mesh 長槍、量握點與槍尖方向、設屬性、存檔 — verify: execute_luau 讀屬性
+- [x] 2. implementer：dragonBlade.ts 泛化成 outfit 武器；閃電 OutfitHandRight 握槍＋槍身電弧 — verify: cd roblox; npm run build
+- [x] 3. 小工截圖（snap-studio.ps1）給使用者
+- 槍模型（12-02）：LookMeshes.lightning_weapon Mesh 102836311235869 / Tex 74404223325311，Size (1.87,7.5,1.86)，長軸 +Y＝槍尖；GripOffset (0,-0.15,0)、BladeStart (0,0.09,0)、BladeEnd (0,0.5,0)、HoldOffset/HoldRot 0；候選 WeaponWork.spear_candidate1。已存檔。
+- 程式（12-02）：dragonBlade.ts 新增 attachOutfitWeapon（attachDragonBlade 包裝、烈火不變）；閃電握槍 LightningThunderSpear＋LightningSpearLight/Spark/Arc（ARC_FLIP，boltFx 顏色寫死紫色故沒用）。build PASS。
+- 截圖（12-02）：spear_front/side/back.png。槍中心距手 1.125＝GripOffset×7.5，握點在手上；槍尖朝前、略上略右；無錯誤。槍貼圖 74404223325311 當時仍在生成，截圖可能沒貼圖。待使用者看。
+## R3l-2 使用者回饋（12-02）：槍柄 ×1.3、槍頭寬度減半要銳利、獅頭看不出來要重設計、電弧要佈滿整個槍頭
+- 決定：模板改成 Model（PrimaryPart＝Shaft，其他零件 WeldConstraint 到 Shaft，屬性放 Shaft、分數可超出 ±0.5），槍桿用程式零件才能單獨拉長；槍頭與獅頭分開 generate_mesh。舊單件模型備份 WeaponWork.lightning_weapon_v1。
+- [x] 4. Studio worker：重組槍 Model — verify: execute_luau 讀屬性
+- [x] 5. implementer：attachOutfitWeapon 支援 Model 模板；電弧沿槍頭多點分佈 — verify: cd roblox; npm run build
+- [x] 6. 小工截圖
+- 程式 v2（12-02）：Model 模板用 PivotTo＋焊 PrimaryPart，weaponRoot(part) 給清理用；電弧 5 點、火花 16／電弧 10，靠槍頭底部兩點電弧 ×1.25。build PASS。
+- 模型 v2（12-02）：Shaft 0.28×4.9×0.28（+Y）、Grip、Ring1-5、ButtCap（簡單圓柱）、LionHead Mesh 125619177844450/Tex 75121069364529（假設正面 -Z，未驗）、Blade Mesh 91970568740496/Tex 115472350925583 寬 0.35。總長 9.125。BladeStart (0,0.745,0)、BladeEnd (0,1.337,0)。已存檔。
+- 截圖 v2（12-02）：spear2_front/side/back/closeup.png；10 零件全在、握點離手 0.05、電弧火花各 5 組、無錯誤。槍朝前平舉，獅臉（-Z）因此朝上偏右，待使用者看是否要轉。
+## R3l-3 重做（12-02）：使用者嫌 v2 草率要重做；握姿改直立
+- 決定：維持 Model 結構（程式不改）；每件照設計圖細節生成（槍頭含金叉、獅頭、紅纓、金箍、槍桿、三叉槍鐏），worker 自己截圖檢查品質；握姿用 HoldRot/HoldOffset 屬性調到槍近直立、獅臉朝前（Play 量測數值，不靠猜）。v2 備份 WeaponWork.lightning_weapon_v2。
+- [x] 7. Studio worker：重做槍＋調直立握姿＋截圖給使用者
+- v3（12-02）：五件 MeshPart（Spike/Shaft/Collar/LionHead/Blade），全長 9.1；Shaft 屬性 GripOffset (0,-0.0652,0)、BladeStart (0,0.891,0)、BladeEnd (0,1.196,0)。HoldRot (2,52.6,-34.3)、HoldOffset (0,-0.05,0) 設在 Model 上（程式從 template 讀；Model 模板時要放 Model，不是 Shaft）。Play：槍尖前傾 14.6°、獅臉朝前、握點離手 0.05。生成件在 WeaponWork.spear_v3_generated_pieces。外觀未驗證（worker 截圖被 hook 擋、checker 截圖逾時）；spear3_*.png 槍被特效遮住。待使用者在 Studio 看。
+## R3l-4 使用者回饋（12-02）：手掌太大、沒有握槍待機姿勢、找 Roblox 官方長槍普攻動畫、槍頭要精緻
+- [x] 8. Studio worker A（只在 Edit）：查手掌過大原因並修；搜長槍攻擊／握槍待機動畫候選給使用者
+- [x] 9. Studio worker B（只在 Edit）：槍頭重做精緻版（只換 Blade）
+- [x] 10. 依 8 的結果做握槍待機（me 決定做法 → implementer）
+- 12-02：手大＝claw_right/left（0.90×1.30×0.756→0.80×1.10×0.68，OrigSize 備份）。動畫無官方，改 generate_animation：待機 125213674970323（循環）、突刺 140376871715548（1 秒，AdjustSpeed 1.3）；接在 lightningPreviewFx（animIds.ts LIGHTNING_ANIMS，試衣間普攻鍵 attack()）。槍頭 v4 Mesh 72910577173967/Tex 115153225628269，0.354×2.4×0.16，BladeStart (0,0.9565,0)、BladeEnd (0,1.413,0)；v3 在 WeaponWork.blade_v3。
+- [x] 11. 截圖給使用者
+- spear4_*.png（12-02）：待機槍尖 (0.36,0.93,-0.05) 近直立、握點 0.05；獅臉朝角色右側（要繞槍軸轉約 -90°）；突刺中段槍尖朝上偏後，不是水平前刺（AI 動畫手腕角度不合）。無錯誤。
+## R3l-5 使用者回饋（12-02）：待機要雙手握槍桿、槍頭朝前；突刺 OK；爪甲再縮一半；獅頭兩面都要有臉
+- [x] 12. Studio worker：爪甲 ×0.5、獅頭背面複製一張臉、生成雙手握槍待機動畫
+- [ ] 13. me：animIds 換待機 id
+- [ ] 14. Studio worker：Play 量右手→左手方向，算 HoldRot 讓槍桿穿過雙手、槍頭朝前；截圖
+- 12-02：爪甲 0.40×0.55×0.34；LionHeadBack 已加（LionHead 移 -Z 0.28，OrigCFrame 備份）。雙手待機 AI 動畫 120077074082249 不合格（兩手左右分開），重試 2 次生成失敗 → 不用。
+- 決定：改用 IKControl 程式擺雙手握槍（待機時右手 Transform IK 讓槍水平朝前，左手 Position IK 握槍桿前段；普攻／跑步時關掉），步驟 13/14 改為：
+- [ ] 13'. implementer：待機雙手 IK — verify: npm run build
+- 13' 實測（12-02）：IK 有生效，但可見手 OutfitHandRight 焊在前臂、離 RightHand 1.5，槍跟可見手走 → 槍朝右側 87°；左手離槍桿遠。
+- 修法（me）：待機時槍不靠手決定方向，每幀把焊接 C0 設成讓槍＝G（root 基準朝前）；IK 端點改成前臂上的 Attachment（位置＝可見手），兩手都 Position IK 拉到槍桿上的兩個握點；普攻時恢復原 C0。
+- 13' 第二次實測（12-02）失敗：槍角度在 0～43° 間晃（每幀用上一幀手的 CFrame 算 C0，追不上動畫）；握點在胸口；左手離槍桿遠、右手離 1.16。IK 兩次都沒把可見手帶到槍上。
+## Lessons learned
+- AI 生成動畫無法做出雙手前後握槍；生成工具最短 1 秒、常失敗。
+- 閃電 OutfitBody 手臂由 AnimationConstraint 驅動、可見手 OutfitHand* 焊在前臂，IKControl 拉 RightHand 帶不動可見手；用手的 CFrame 反推槍 C0 會因幀序抖動。
+- 下一步候選：A 待機時槍改焊 UpperTorso（穩定朝前）＋自寫兩節臂解算、在動畫後寫關節 Transform；B 退回單手直立握槍。待使用者選。
+- 決定（12-02，使用者同意）：只改閃電——可見手改焊在隱藏的 rig 手（RightHand/LeftHand）上，不焊前臂；IK 回到端點＝rig 手，槍焊接不再每幀改 C0。烈火不動。
+- 第三次實測（12-02）：可見手已跟 rig 手、右手貼握點（0.03）、抖動降到 ±6°；但槍仍朝側面約 80°（Transform IK 轉不動手腕到要的朝向），左手離槍桿 0.93。下一步：待機時槍改焊 OutfitBody root（固定 C0＝G，不抖），兩手都 Position IK 到槍桿兩點；普攻時換回手握。
+- 第四次實測（12-02）：槍朝前 0°、不抖、左手貼槍桿；右手離 1.79。使用者：握點往右前移；手腕／手套仍太大未處理；槍整體 ×1.3（長、粗）。握點改模板屬性 IdleGripOffset/IdleLeftGrip 可調。
+
+# Goal R3l-6 閃電將軍雙手持槍待機
+## Goal
+試衣間站立時雙手握同一根槍桿，左手在前、右手在後，槍尖朝角色前方。
+## Constraints
+沿用現有閃電外裝與暴雷長槍，保留跑步、突刺的原本持槍流程。
+## Steps
+- [x] 規劃者用 Studio Client 量測兩手、關節與握點，確認現行 IK 左右各有約 0.93、1.25 studs 落差。
+- [x] 實作者在閃電試衣間用同一槍桿座標解雙臂和手腕，執行 `cd roblox; npm.cmd run build`。
+- [x] 規劃者與視覺驗收代理於 Studio Play 驗證待機、跑步、突刺與返回待機，規劃者執行 `npx.cmd vitest run`。
+- 已寫入本機 `roblox/sanguo.rbxl`。預設槍尖朝左前約 34°、微抬 5°。45 幀內雙手離槍桿各小於 0.005 studs、前後相距約 1.68 studs。重套、跑步、突刺與回到待機皆通過，839 個測試通過。
+## Lessons learned
+- 用可見手和實際槍桿握點做驗收，手臂動畫約束與手掌中心都不能代替實際接觸位置。
+- 在動畫更新後同時解肩、肘、腕。先固定槍桿，再用肘的方向回算手掌角度，避免只對準位置卻把手腕反折。
+- 決定（12-02，使用者）：雙手握槍先放棄，改回單手直立握槍（雙手 IK 程式留著、用開關關掉）。手已改焊 rig 手，HoldRot 要重算。
+- 單手直立（12-02）：SPEAR_TWO_HAND=false；Model HoldRot (-178,-52.6,34.3)（OrigHoldRot 備份），待機槍尖前傾 14.5°、獅臉朝前，已存檔。突刺中段槍尖朝右上 40°，像橫掃不像刺。spear10_*.png。
+## R3l-6（12-02）使用者：待機再斜一點；普攻時槍沒在手上、刺不出來 → 換普攻做法
+- 決定：普攻改用遊戲現成主公長槍攻擊 CHAR_ANIMS.zhaoyun.attack（100367276490268，LORD 'spear' 備援也用它）；出招時槍焊接 C0 換成「順前臂」握法（槍軸＝手的 -Y），手臂往前伸槍就往前刺；收招換回待機握法。待機前傾改 30°。
+- [x] 15. implementer：attack() 換動畫＋順前臂握法 — verify: npm run build
+- [x] 16. Studio worker：待機 30°、量出招中槍尖方向與槍離手距離、截圖
+- 12-02：HoldRot (172.74,-42.15,27.41)（HoldRotPrev 備份）待機前傾 30.5°；ThrustHoldRot (31.65,61.88,-50.61)，最伸出時槍與前臂差 0.7°、與正前方差 7.5°。spear11_*.png。疑似攻擊動畫取樣時重播（約 0.3 秒一輪），待確認。
+
+# Goal R3l-7 閃電雙手待機＋程式雙手突刺（12-03，用 anim-check 流程）
+- 待機：SPEAR_TWO_HAND=true、槍頭朝正前（yaw 0）。普攻：lightningSpearPose 程式突刺（後拉→刺出→收回 0.5 秒，命中 F7/15），兩手 IK 貼槍桿；取代趙雲動畫。
+- 探針：gear 屬性 SpearThrustProbe（0~1）固定姿勢；Probe* Attachment 量手與握點距離。
+- [ ] 1. implementer：程式突刺＋探針 — verify: npm run build
+- [ ] 2. 第 1 層數據：Play 逐格量握點誤差 <0.05、握點軌跡直線
+- [ ] 3. 第 2 層畫面：studio-checker 截關鍵格→animation-reviewer
+- [x] 1～3 完成（12-03）：第 1 層全 0.000、腳 0.014、F7 命中；reviewer 第 4 輪 PASS。報告 anim-check-out/LightningSpear/report.md。
+- Lessons：Attachment.WorldCFrame 慢一個物理步（含上一幀的腰彎），同幀改 Transform 後要從 HRP 一節節 FK 算；閃電 OutfitBody 的鎖骨是 Bone（父為 Chest），FK 要乘 Bone.Transform。腰部平移 Root 會帶腳滑，改用前傾。
+- 12-03 重做（使用者指出右手怪）：右腕原本轉 144～170°。根因與修正：①手肘當鉸鏈，轉軸用骨架 rest 上臂×前臂（此 rig 手臂 rest 為張開 50°、前臂已彎 24°，不是 attachment X）②手的扭轉交給前臂 ③拳頭方向用 rest 前臂軸 ④槍桿斜穿掌心 tilt R40/L30 ⑤上身側轉 -45°、兩手距 1.5×縮放、最小手距 0.65×縮放 ⑥手套 OutfitHand* 縮 0.6（原本黑色大塊）。reviewer 第 9 輪 PASS（手肘被肩甲擋住，依數值：純鉸鏈）。
+- Lessons：probe 要量關節角（腕彎、前臂扭、肘扭）不只量握點；snap-studio.ps1 要加 -Front；用模型實體中心驗收不要只用 attachment；搜尋要抽全部 16 格。
+
+## R3l-7b 閃電將軍長槍：弓步刺擊（2026-12-03 下午）
+- 握拳改深鋼紫（原本近黑、看不見），後手移到右髖外側握槍桿（原本握在槍尾尖刺、槍插進身體）。
+- 前手沿槍桿滑到構得到的位置；刺出時槍斜角 30°→20°。
+- 弓步：骨盆前 1.6、降 0.2，左腳踏 2.1，後腳釘住（腿 IK，膝蓋純鉸鏈），上身前傾 18°。槍尖前推約 4.7。
+- 披風掛在隱藏的原身體上：用 CapeShift（背部上緣位移）＋ CapeLift（往後掀，至少補回下沉量）讓它跟著弓步。
+- 截圖：snap-studio 在 Studio 不在前景時改用 PrintWindow（不搶焦點）；鏡頭用 WorldToViewportPoint 自動框（3D 視窗只有 935×484）。
+### Lessons
+- 量「接觸點在槍上」不等於「看得到手」：要加可見度（射線）與顏色對比檢查。
+- 比較待機與出招必須用同一個鏡頭，否則位移會被鏡頭移動抵消。
+- 盔甲外掛件（披風）可能焊在隱藏的原身體上，身體位移時要一起帶。
+- 胸甲的碰撞外形不完整，射線內外判定不可靠，穿模深度只能看畫面。
+
+---
+# Goal 2026-12-03：烈火將軍揮刀重新設計（程序式 IK，照 anim-check 新流程）
+一手龍炎寶刀「正手橫斬」：刀舉在右肩後蓄力 → 左腳踏步、髖→胸→肩→手→刀依序發力 → 刀正對前方命中（停頓）→ 收到左側 → 回待機。
+最高品質；主 agent 不看圖，數據給 studio-checker 量、圖給 animation-reviewer／使用者看。
+
+# Constraints / decisions
+- 新模組 roblox/src/client/infernoSlashPose.ts，實作 bladeAttack.ts 的 BladeAttack 介面；createBladeAttack 預設改走它，舊動畫版／舊程序版保留（模板屬性 SlashMode="anim"|"proc1" 切回）。
+- IK 手臂＋腿 IK 弓步（參考 lightningSpearPose.ts 的 solveArm/solveLeg），所有調整值是 inferno_weapon 模板屬性（Slash*）。
+- 時間點與 onSlash/onImpact/onBurst/setFreeze/impactAge 語意不變，特效與命中判定不用改。
+- 頭看刀方向（上限）、披風／肩甲跟身體走。
+
+# Steps
+- [x] 1. 量測：臂長、肩→握點、刀長、哪些配件焊在隱藏身體、目前 slash_B 的時間 — studio-checker
+- [x] 2. 寫 infernoSlashPose.ts＋接線＋build — implementer
+- [ ] 3. 第 1 層 probe（逐格：握點、手腕 swing/扭轉、肘膝鉸鏈、支撐腳漂移、披風離地、穿模、頭朝向、刀尖最快格＝命中格） — studio-checker
+- [ ] 4. 第 2 層拍照（AnimShot，成對相機、4 角度）— studio-checker；審查 — animation-reviewer
+- [ ] 5. 品味項給使用者看圖、調屬性；commit（使用者要求時）
+# Lessons learned
+- (12-03 烈火橫斬) 刀穿身修 2 輪沒好 → 診斷出兩個根因：(1) 手腕 twist 被 ±60° clamp 靜默吃掉，實際刀方向跟目標差 40°+（命中時刀朝上 46°）；搜尋要用與實際套用同一套 solve 評估。(2) InfernoBody.UpperTorso.Size=(9.62,5.15,3.01) 是 mesh 外框，不能拿來當軀幹體積；改用 rig attachment 推軀幹 OBB。

@@ -2,6 +2,7 @@ import { STUDS_PER_PX } from "shared/net";
 import { FIELD_D, FIELD_W } from "shared/game/sim/constants";
 import { pitchOffsetPx } from "./worldParts";
 import * as fx from "./fx";
+import { isLobbyEnabled } from "shared/placeRole";
 // Match camera, two modes (toggled with toggleCamMode):
 // - "side": side-on oblique follow camera: stands on the near side (+Z), looks toward -Z and down. The look point sits
 //   between the lord and the ball, so the lord stays on screen when the ball runs away.
@@ -13,6 +14,7 @@ export type CamMode = "side" | "behind";
 const CAM_PITCH_DEG = 52; // angle below horizontal (side mode; steep so the field below the lord stays in view)
 const CAM_DISTANCE = 32; // studs from look-at point to camera (side mode)
 const CAM_FOV = 50; // vertical field of view (degrees)
+const LOBBY_FOV = 70; // 大廳（Roblox 預設跟隨鏡頭）的視野
 const CAM_TARGET_Y = 4; // look-at height above the ground (studs, side mode)
 const CAM_FOLLOW_RATE = 6; // smoothing rate per second (higher = snappier)
 const CAM_MARGIN_X = 4; // look-at point stays this far inside the pitch edge on X (studs)
@@ -116,6 +118,8 @@ export class FollowCamera {
 	private look = new Vector3(0, 0, 0);
 	private ready = false;
 	private lastAttackDir = 1;
+	/** 大廳模式目前是否已接管鏡頭（只在 isLobbyEnabled() 時會用到）。 */
+	private inLobby = false;
 
 	constructor() {
 		let cam = game.Workspace.CurrentCamera;
@@ -126,6 +130,22 @@ export class FollowCamera {
 		cam.CameraType = Enum.CameraType.Scriptable;
 		cam.FieldOfView = CAM_FOV;
 		this.cam = cam;
+	}
+
+	/** 大廳鏡頭：CameraType Custom，CameraSubject 是自己角色的 Humanoid（角色重生時跟著換）。 */
+	private updateLobby(player: Player): void {
+		const cam = this.cam;
+		if (!this.inLobby) {
+			this.inLobby = true;
+			cam.FieldOfView = LOBBY_FOV;
+		}
+		if (cam.CameraType !== Enum.CameraType.Custom) {
+			cam.CameraType = Enum.CameraType.Custom;
+			cam.FieldOfView = LOBBY_FOV;
+		}
+		const character = player.Character;
+		const humanoid = character === undefined ? undefined : character.FindFirstChildOfClass("Humanoid");
+		if (humanoid !== undefined && cam.CameraSubject !== humanoid) cam.CameraSubject = humanoid;
 	}
 
 	/**
@@ -142,6 +162,21 @@ export class FollowCamera {
 		attackDir: number,
 	): void {
 		if (game.Workspace.GetAttribute("ShowroomActive") === true || game.Workspace.GetAttribute("LookPreviewActive") === true) return;
+		// 大廳模式：不在比賽中（玩家屬性 InMatch 不是 true）就用 Roblox 內建跟隨鏡頭看自己的角色，不覆寫鏡頭。
+		if (isLobbyEnabled()) {
+			const player = game.GetService("Players").LocalPlayer;
+			if (player.GetAttribute("InMatch") !== true) {
+				this.updateLobby(player);
+				return;
+			}
+			if (this.inLobby) {
+				// 進比賽：回到 Scriptable，並讓鏡頭直接切到比賽位置。
+				this.inLobby = false;
+				this.ready = false;
+				this.cam.CameraType = Enum.CameraType.Scriptable;
+				this.cam.FieldOfView = CAM_FOV;
+			}
+		}
 		const dir = attackDir < 0 ? -1 : 1;
 		let desiredEye: Vector3;
 		let desiredLook: Vector3;

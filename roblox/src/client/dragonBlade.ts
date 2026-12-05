@@ -1,4 +1,6 @@
-/** Dragon flame broadsword (LookMeshes.inferno_weapon) held in the inferno outfit's right hand. */
+/** Generic weapon clone helper: a LookMeshes template welded to an outfit hand (blade and spear both use it, see warlordWeapons.ts). */
+import { OUTFIT_WEAPON_WELD } from "./warlordRig";
+
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 
 function vectorAttr(source: Instance, name: string, fallback: Vector3): Vector3 {
@@ -96,7 +98,7 @@ export function attachOutfitWeapon(
 		blade.CFrame = target;
 	}
 	const weld = new Instance("Weld");
-	weld.Name = "InfernoBladeWeld";
+	weld.Name = OUTFIT_WEAPON_WELD;
 	weld.Part0 = hand;
 	weld.Part1 = blade;
 	weld.C0 = holdFrame;
@@ -119,9 +121,4 @@ function setFloating(part: BasePart): void {
 export function weaponRoot(part: BasePart): Instance {
 	const parent = part.Parent;
 	return parent !== undefined && parent.IsA("Model") && parent.PrimaryPart === part ? parent : part;
-}
-
-/** Dragon flame broadsword (LookMeshes.inferno_weapon) in InfernoHandRight. Same behaviour as before the generic helper. */
-export function attachDragonBlade(gear: Instance): BasePart | undefined {
-	return attachOutfitWeapon(gear, "inferno_weapon", "InfernoHandRight", "InfernoDragonBlade");
 }

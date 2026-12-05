@@ -4,16 +4,25 @@ import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/l
 import { RAW_CHARACTERS } from "shared/game/data";
 import { LORD_MAX_LEVEL } from "shared/rank";
 import { cosmeticDef, SLOTS, type CosmeticsSave } from "shared/cosmetics";
+import { chooseClassGear, LORD_CLASSES } from "shared/loadout";
+import { clearedKey, isStarterFor, LAST_STAGE_ID, STARTERS, TUTORIAL_STAGE_ID } from "shared/story";
 
 const DataStoreService = game.GetService("DataStoreService");
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
+const Workspace = game.GetService("Workspace");
 
 const STORE_NAME = "SanguoProfile_v1";
 const ATTEMPTS = 3;
 const RETRY_WAIT = 1;
 const AUTOSAVE_INTERVAL = 60;
 const BIND_TO_CLOSE_TIMEOUT = 25;
+/** Session lock: a lock whose time is older than this (seconds) counts as abandoned. Autosave refreshes it. */
+const LOCK_TTL = 180;
+/** Seconds to wait before retrying a load that another server's fresh lock blocked. */
+const LOCK_WAIT = 5;
+/** Load attempts while another server's lock is fresh; after the last one the profile loads read-only. */
+const LOCK_TRIES = 4;
 
 const remotes = getProfileRemotes();
 
@@ -27,7 +36,19 @@ const readOnly = new Set<Player>();
 const memoryStore = new Map<string, Profile>();
 let memoryMode = false;
 
-type StoreResult = { kind: "ok"; value: unknown } | { kind: "unavailable"; err: string } | { kind: "failed"; err: string };
+type StoreResult = { kind: "ok" } | { kind: "unavailable"; err: string } | { kind: "failed"; err: string };
+type ClaimResult =
+	| { kind: "ok"; value: unknown; busy: boolean }
+	| { kind: "unavailable"; err: string }
+	| { kind: "failed"; err: string };
+
+/** Session lock stored with the save: the server (game.JobId) that has the profile, and when its lock was last refreshed. */
+interface SessionLock {
+	jobId: string;
+	time: number;
+}
+/** What DataStore holds: the Profile plus the session lock. sanitizeProfile builds a fresh Profile, so the lock never leaks into it. */
+type StoredSave = Profile & { sessionLock?: SessionLock };
 
 function keyFor(player: Player): string {
 	return "u_" + tostring(player.UserId);
@@ -140,31 +161,50 @@ function isUnavailableError(err: string): boolean {
 	return hasText(err, "API") || hasText(err, "Studio") || hasText(err, "publish");
 }
 
-function readStore(key: string): StoreResult {
-	let lastErr = "";
-	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-		const [ok, res] = pcall((): unknown => {
-			const [value] = DataStoreService.GetDataStore(STORE_NAME).GetAsync<unknown>(key);
-			return value;
-		});
-		if (ok) return { kind: "ok", value: res };
-		lastErr = tostring(res);
-		if (attempt === 1 && isUnavailableError(lastErr)) return { kind: "unavailable", err: lastErr };
-		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
-	}
-	return { kind: "failed", err: lastErr };
+/** Parses the lock out of a raw DataStore value. A malformed lock counts as no lock. */
+function readLock(v: unknown): SessionLock | undefined {
+	if (!typeIs(v, "table")) return undefined;
+	const r = v as { [key: string]: unknown };
+	const lock = r.sessionLock;
+	if (!typeIs(lock, "table")) return undefined;
+	const l = lock as { [key: string]: unknown };
+	const jobId = l.jobId;
+	const time = l.time;
+	if (typeIs(jobId, "string") && typeIs(time, "number")) return { jobId, time };
+	return undefined;
 }
 
-function writeStore(key: string, value: Profile): StoreResult {
+/** True when the lock belongs to this server. */
+function lockIsOurs(lock: SessionLock | undefined, jobId: string): boolean {
+	return lock !== undefined && lock.jobId === jobId;
+}
+
+/** True when the lock exists and was refreshed less than LOCK_TTL seconds ago. Callers also check !lockIsOurs. */
+function lockIsFresh(lock: SessionLock | undefined, now: number): boolean {
+	return lock !== undefined && now - lock.time < LOCK_TTL;
+}
+
+/** Copy of base (an old DataStore value or a snapshot) with the session lock set to lock. */
+function withLock(base: unknown, lock: SessionLock | undefined): StoredSave {
+	const stored = (typeIs(base, "table") ? { ...(base as Profile) } : {}) as StoredSave;
+	stored.sessionLock = lock;
+	return stored;
+}
+
+/**
+ * One DataStore UpdateAsync with the retry rules. The transform runs inside UpdateAsync: it must not yield, and it
+ * must overwrite (not accumulate) any state it sets, because it can run again on a conflict. Returning undefined cancels the write.
+ */
+function updateStore(key: string, transform: (old: unknown) => StoredSave | undefined): StoreResult {
 	let lastErr = "";
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const [ok, res] = pcall(() => {
-			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, Profile>(
+			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, StoredSave>(
 				key,
-				() => value as unknown as LuaTuple<[Profile]>,
+				(old: unknown) => transform(old) as unknown as LuaTuple<[StoredSave]>,
 			);
 		});
-		if (ok) return { kind: "ok", value: undefined };
+		if (ok) return { kind: "ok" };
 		lastErr = tostring(res);
 		if (attempt === 1 && isUnavailableError(lastErr)) return { kind: "unavailable", err: lastErr };
 		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
@@ -172,19 +212,85 @@ function writeStore(key: string, value: Profile): StoreResult {
 	return { kind: "failed", err: lastErr };
 }
 
-function fetchProfile(key: string): { profile: Profile; failed: boolean } {
+/** Reads the save and takes the session lock in one UpdateAsync. busy = another server's fresh lock blocked it (nothing written). */
+function claimOnce(key: string): ClaimResult {
+	let seen: unknown = undefined;
+	let busy = false;
+	const jobId = game.JobId;
+	const r = updateStore(key, (old: unknown) => {
+		seen = old;
+		busy = false;
+		const now = os.time();
+		const cur = readLock(old);
+		if (lockIsFresh(cur, now) && !lockIsOurs(cur, jobId)) {
+			busy = true;
+			return undefined;
+		}
+		return withLock(old, { jobId, time: now });
+	});
+	if (r.kind !== "ok") return r;
+	return { kind: "ok", value: seen, busy };
+}
+
+/** claimOnce, retried every LOCK_WAIT seconds while another server's fresh lock blocks it (LOCK_TRIES in total). */
+function claimSession(key: string): ClaimResult {
+	let result = claimOnce(key);
+	for (let t = 2; t <= LOCK_TRIES && result.kind === "ok" && result.busy; t++) {
+		task.wait(LOCK_WAIT);
+		result = claimOnce(key);
+	}
+	return result;
+}
+
+/**
+ * Writes the snapshot unless another server holds the lock (locked = true, nothing written). release = true writes
+ * without a lock (the last save of this session); otherwise the lock is written with a refreshed time.
+ */
+function writeSession(key: string, snapshot: Profile, release: boolean): { result: StoreResult; locked: boolean } {
+	let locked = false;
+	const jobId = game.JobId;
+	const result = updateStore(key, (old: unknown) => {
+		locked = false;
+		const cur = readLock(old);
+		if (cur !== undefined && !lockIsOurs(cur, jobId)) {
+			locked = true;
+			return undefined;
+		}
+		if (release) return snapshot;
+		return withLock(snapshot, { jobId, time: os.time() });
+	});
+	return { result, locked };
+}
+
+/** Clears our session lock and nothing else. Used when a load finishes after the player already left. */
+function unlockStore(key: string): void {
+	const jobId = game.JobId;
+	const r = updateStore(key, (old: unknown) => (lockIsOurs(readLock(old), jobId) ? withLock(old, undefined) : undefined));
+	if (r.kind === "failed") warn("[profile] could not clear session lock: " + key + " " + r.err);
+}
+
+function fetchProfile(key: string): { profile: Profile; readOnly: boolean } {
 	if (game.PlaceId === 0) enterMemoryMode("game.PlaceId is 0 (place not published)");
 	if (!memoryMode) {
-		const result = readStore(key);
-		if (result.kind === "ok") return { profile: sanitizeProfile(result.value), failed: false };
+		const result = claimSession(key);
+		if (result.kind === "ok") {
+			if (result.busy) warn("[profile] session locked by another server, profile is read-only this session: " + key);
+			return { profile: sanitizeProfile(result.value), readOnly: result.busy };
+		}
 		if (result.kind === "failed") {
 			warn("[profile] load failed after retries, profile is read-only this session: " + key + " " + result.err);
-			return { profile: defaultProfile(), failed: true };
+			return { profile: defaultProfile(), readOnly: true };
 		}
 		enterMemoryMode(result.err);
 	}
 	const m = memoryStore.get(key);
-	return { profile: m !== undefined ? sanitizeProfile(m) : defaultProfile(), failed: false };
+	return { profile: m !== undefined ? sanitizeProfile(m) : defaultProfile(), readOnly: false };
+}
+
+/** 把等級與流派同步成玩家屬性（LordLevel、LordClass），大廳頭銜（lobbyPlayers.server.ts）監聽這兩個屬性。 */
+function syncLordAttributes(player: Player, p: Profile): void {
+	player.SetAttribute("LordLevel", p.lordLevel);
+	player.SetAttribute("LordClass", p.lordClass);
 }
 
 /**
@@ -200,6 +306,7 @@ function applyDebugGrant(player: Player, p: Profile): void {
 	}
 	dirty.add(player);
 	remotes.ProfileChanged.FireClient(player, p);
+	syncLordAttributes(player, p);
 	print(`[profile] debug grant all ${player.Name}`);
 }
 
@@ -216,7 +323,42 @@ function applyDebugLordLevel(player: Player, p: Profile): void {
 	p.lordXp = 0;
 	dirty.add(player);
 	remotes.ProfileChanged.FireClient(player, p);
+	syncLordAttributes(player, p);
 	print(`[profile] debug lord level ${player.Name} -> ${p.lordLevel}`);
+}
+
+/** Studio only: whether the first player of this session has already taken the DebugQuickStart value. */
+let debugQuickStartTaken = false;
+
+/**
+ * Studio only: Workspace attribute DebugQuickStart = N (number). The first player whose profile loads gets N cleared story
+ * stages, every later player gets max(0, N-1). Missing country / starter / class are filled with the first valid choice,
+ * the tutorial and the first n stages (ids 1..) are marked cleared. The Workspace attribute is not cleared.
+ */
+function applyDebugQuickStart(player: Player, p: Profile): void {
+	if (!RunService.IsStudio()) return;
+	const raw = Workspace.GetAttribute("DebugQuickStart");
+	if (!typeIs(raw, "number")) return;
+	const base = math.max(0, math.floor(raw));
+	const n = debugQuickStartTaken ? math.max(0, base - 1) : base;
+	debugQuickStartTaken = true;
+
+	const country: Country = p.country ?? "shu";
+	p.country = country;
+	if (p.starter === undefined) p.starter = STARTERS[country][0];
+	if (p.lordClass === undefined) chooseClassGear(p, LORD_CLASSES[0]);
+	const tutorialKey = clearedKey(TUTORIAL_STAGE_ID);
+	if (!p.cleared.includes(tutorialKey)) p.cleared.push(tutorialKey);
+
+	const last = math.min(n, LAST_STAGE_ID);
+	for (let id = 1; id <= last; id++) {
+		const key = clearedKey(id);
+		if (!p.cleared.includes(key)) p.cleared.push(key);
+	}
+	dirty.add(player);
+	remotes.ProfileChanged.FireClient(player, p);
+	syncLordAttributes(player, p);
+	print(`[profile] debug quick start ${player.Name} cleared=${last}`);
 }
 
 /** Loads (or returns the cached) profile for a player. Yields while loading. */
@@ -234,10 +376,16 @@ export function loadProfile(player: Player): Profile {
 	loading.add(player);
 	const fetched = fetchProfile(keyFor(player));
 	loading.delete(player);
-	if (fetched.failed) readOnly.add(player);
+	if (fetched.readOnly) readOnly.add(player);
 	// Player left while loading: hand back the data but do not cache it (nothing would release it).
-	if (player.Parent === undefined) return fetched.profile;
+	// The lock taken by this load is given back here, otherwise other servers would wait for it to expire.
+	if (player.Parent === undefined) {
+		if (!fetched.readOnly && !memoryMode) unlockStore(keyFor(player));
+		return fetched.profile;
+	}
+	applyDebugQuickStart(player, fetched.profile);
 	cache.set(player, fetched.profile);
+	syncLordAttributes(player, fetched.profile);
 	applyDebugGrant(player, fetched.profile);
 	applyDebugLordLevel(player, fetched.profile);
 	return fetched.profile;
@@ -256,12 +404,13 @@ export function updateProfile(player: Player, mutator: (p: Profile) => void): Pr
 	if (cache.get(player) === p) {
 		dirty.add(player);
 		remotes.ProfileChanged.FireClient(player, p);
+		syncLordAttributes(player, p);
 	}
 	return p;
 }
 
-/** Best-effort save of the cached profile. Yields. */
-export function saveProfile(player: Player): void {
+/** Saves the cached profile. release = true also drops our session lock (the last save of this session). Yields. */
+function persistProfile(player: Player, release: boolean): void {
 	const p = cache.get(player);
 	if (p === undefined) return;
 	if (readOnly.has(player)) {
@@ -273,7 +422,13 @@ export function saveProfile(player: Player): void {
 	dirty.delete(player);
 
 	if (!memoryMode) {
-		const result = writeStore(key, snapshot);
+		const written = writeSession(key, snapshot, release);
+		if (written.locked) {
+			readOnly.add(player);
+			warn("[profile] not saved (another server holds the session lock, read-only now): " + player.Name);
+			return;
+		}
+		const result = written.result;
 		if (result.kind === "failed") {
 			dirty.add(player);
 			warn("[profile] save failed for " + player.Name + ", will retry on next autosave: " + result.err);
@@ -289,20 +444,26 @@ export function saveProfile(player: Player): void {
 	print("[profile] saved (memory)", player.Name);
 }
 
-/** Saves, then drops the player's cached profile. Call on PlayerRemoving. Yields. */
+/** Best-effort save of the cached profile. Yields. */
+export function saveProfile(player: Player): void {
+	persistProfile(player, false);
+}
+
+/** Saves, clears the session lock, then drops the player's cached profile. Call on PlayerRemoving. Yields. */
 export function releaseProfile(player: Player): void {
-	saveProfile(player);
+	persistProfile(player, true);
 	cache.delete(player);
 	dirty.delete(player);
 	readOnly.delete(player);
 }
 
-// Autosave dirty profiles every AUTOSAVE_INTERVAL seconds.
+// Autosave every cached profile each AUTOSAVE_INTERVAL seconds (not only dirty ones: the save also refreshes
+// the session lock, so an idle player's lock must not expire while they are still on this server).
 task.spawn(() => {
 	while (true) {
 		task.wait(AUTOSAVE_INTERVAL);
 		const list: Player[] = [];
-		for (const p of dirty) list.push(p);
+		for (const [p] of cache) if (!readOnly.has(p)) list.push(p);
 		for (const p of list) task.spawn(() => saveProfile(p));
 	}
 });
@@ -314,7 +475,7 @@ game.BindToClose(() => {
 	if (pending === 0) return;
 	for (const p of list) {
 		task.spawn(() => {
-			saveProfile(p);
+			releaseProfile(p);
 			pending--;
 		});
 	}

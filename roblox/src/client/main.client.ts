@@ -11,6 +11,9 @@ import { createActionBar, onActionSetup, onActionSnapshot, setActionMatch } from
 import { setCalloutHuman } from "./specialCallout";
 import { Renderer } from "./render";
 import { buildWorld } from "./world";
+import { startLobby } from "./lobby";
+import { startPartyUi } from "./partyUi";
+import { isLobbyEnabled } from "shared/placeRole";
 
 const RunService = game.GetService("RunService");
 
@@ -44,13 +47,16 @@ const camera = new FollowCamera();
 createActionBar();
 startInput(remotes);
 // The story menu is created after the HUD: it drives the HUD's country select and match reset.
-let story: { showMainMenu: () => void } | undefined;
+let story: ReturnType<typeof createStoryUi> | undefined;
 const hud = createHud(
 	remotes,
 	(on) => setActionMatch(on),
-	() => story?.showMainMenu(),
+	// 大廳開啟時，離開比賽選單就回主城；否則回主選單。
+	() => (isLobbyEnabled() ? story?.hideMenus() : story?.showMainMenu()),
 );
 story = createStoryUi(remotes, hud);
+startLobby({ showMainMenu: story.showMainMenu, showCamp: story.showCamp });
+if (isLobbyEnabled()) startPartyUi();
 createTutorialUi(remotes);
 
 remotes.Setup.OnClientEvent.Connect((s: unknown) => {

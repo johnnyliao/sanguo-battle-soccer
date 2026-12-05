@@ -15,6 +15,8 @@
  * IK arm gets an additive world-space rotation on top of the synced pose (see `drive`); the right arm is solved by IK.
  * The blade is NOT left to HoldRot: while attacking, the weld C0 is rebuilt each frame so the blade axis is horizontal.
  */
+import { createBladePose } from "./bladePose";
+
 const RunService = game.GetService("RunService");
 
 const T_ANTICIPATION = 0.07;
@@ -555,7 +557,7 @@ const FADE_OUT = 0.15;
  * at Action4 priority. The set parts (helmet, pauldrons...) are welded to the hidden lord body, so they move with it;
  * syncInfernoBody mirrors every playing lord track (priority, looped, TimePosition, weight, speed 0) onto the outfit body.
  */
-export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: Weld, opts: BladeAttackOptions = {}): BladeAttack {
+export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: Weld, asset: string, opts: BladeAttackOptions = {}): BladeAttack {
 	const bodyRoot = body.FindFirstChild("HumanoidRootPart");
 	const holdFrame = bladeWeld.C0;
 	const animModel = opts.lordAvatar ?? body;
@@ -563,7 +565,7 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 	const host: Instance = humanoid ?? animModel.FindFirstChildOfClass("AnimationController") ?? animModel;
 	const animator = host.FindFirstChildOfClass("Animator") ?? new Instance("Animator", host);
 	const animsFolder = game.GetService("ReplicatedStorage").FindFirstChild("LookMeshes")?.FindFirstChild("inferno_anims");
-	const weaponTemplate = game.GetService("ReplicatedStorage").FindFirstChild("LookMeshes")?.FindFirstChild("inferno_weapon");
+	const weaponTemplate = game.GetService("ReplicatedStorage").FindFirstChild("LookMeshes")?.FindFirstChild(asset);
 
 	let variant: AttackVariant = "B";
 	let speed = 1; // Speed attribute of the Animation (playback rate), read at play()
@@ -571,6 +573,9 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 	let current: AnimationTrack | undefined;
 	let impactTime = 0.7;
 	let length = 0.967;
+	let windupEnd = 0; // animation time where the wind-up ends and the forward swing begins
+	let windupSpeed = 1; // playback multiplier for the wind-up, read at play()
+	let windupActive = false;
 	let playing = false;
 	let destroyed = false;
 	let frozen: number | undefined; // seconds
@@ -593,6 +598,7 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 		return loaded;
 	}
 
+	// Animation attributes: ImpactTime, Duration, Speed (playback rate), WindupEnd (optional, animation seconds; default 0.5 * ImpactTime), WindupSpeed (optional wind-up playback multiplier; default 2.5, 1 = original speed).
 	function readTiming(): void {
 		const anim = animsFolder?.FindFirstChild(`slash_${variant}`);
 		const impactAttr = anim?.GetAttribute("ImpactTime");
@@ -601,6 +607,11 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 		const speedAttr = anim?.GetAttribute("Speed");
 		speed = typeIs(speedAttr, "number") && speedAttr > 0 ? speedAttr : 1;
 		length = current !== undefined && current.Length > 0 ? current.Length : typeIs(durationAttr, "number") ? durationAttr : 0.967;
+		const windupAttr = anim?.GetAttribute("WindupEnd");
+		const windupWanted = typeIs(windupAttr, "number") ? windupAttr : 0.5 * impactTime;
+		windupEnd = math.clamp(windupWanted, 0, math.max(impactTime - 0.05, 0));
+		const windupSpeedAttr = anim?.GetAttribute("WindupSpeed");
+		windupSpeed = typeIs(windupSpeedAttr, "number") && windupSpeedAttr > 0 ? windupSpeedAttr : 2.5;
 		const rot = weaponTemplate?.GetAttribute("AttackHoldRot");
 		holdRot = typeIs(rot, "Vector3") ? CFrame.Angles(math.rad(rot.X), math.rad(rot.Y), math.rad(rot.Z)) : undefined;
 	}
@@ -629,6 +640,7 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 
 	function finish(): void {
 		playing = false;
+		windupActive = false;
 		hitstop = 0;
 		impacted = false;
 		burst = false;
@@ -650,15 +662,21 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 			hitstop = 0;
 			sinceImpact = math.huge;
 			setSlash(false);
-			current.Play(FADE_IN, 1, speed);
+			current.Play(FADE_IN, 1, speed * windupSpeed);
 			current.TimePosition = 0;
-			current.AdjustSpeed(speed);
+			current.AdjustSpeed(speed * windupSpeed);
+			windupActive = windupEnd > 0;
 			playing = true;
 		},
 		update(dt) {
 			if (destroyed) return;
 			const track = current;
 			if (!playing || track === undefined) return;
+			if (windupActive && track.TimePosition >= windupEnd) {
+				// Wind-up done: swing at the normal Speed.
+				windupActive = false;
+				track.AdjustSpeed(speed);
+			}
 			if (bladeWeld.Parent !== undefined) {
 				bladeWeld.C0 = holdRot === undefined ? holdFrame : holdFrame.Lerp(holdFrame.mul(holdRot), math.clamp(track.WeightCurrent, 0, 1));
 			}
@@ -700,6 +718,7 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 			const t = phase === ATTACK_FREEZE_AT_IMPACT ? impactTime : math.clamp(phase, 0, 1) * length;
 			frozen = math.min(t, length - 0.001);
 			hitstop = 0;
+			windupActive = false;
 			if (!track.IsPlaying) track.Play(0, 1, 0);
 			track.AdjustSpeed(0);
 			track.TimePosition = frozen;
@@ -729,6 +748,11 @@ export function createAnimBladeAttack(body: Model, _blade: BasePart, bladeWeld: 
 	};
 }
 
-export function createBladeAttack(body: Model, blade: BasePart, bladeWeld: Weld, opts: BladeAttackOptions = {}): BladeAttack {
-	return opts.procedural === true ? createProceduralBladeAttack(body, blade, bladeWeld, opts) : createAnimBladeAttack(body, blade, bladeWeld, opts);
+/** `asset` is the blade's LookMeshes template name (warlordWeapons WeaponDef.asset); its Slash* attributes pick the attack. */
+export function createBladeAttack(body: Model, blade: BasePart, bladeWeld: Weld, asset: string, opts: BladeAttackOptions = {}): BladeAttack {
+	const weaponTemplate = game.GetService("ReplicatedStorage").FindFirstChild("LookMeshes")?.FindFirstChild(asset);
+	const mode = weaponTemplate?.GetAttribute("SlashMode");
+	if (mode === "anim") return createAnimBladeAttack(body, blade, bladeWeld, asset, opts);
+	if (mode === "proc1" || opts.procedural === true) return createProceduralBladeAttack(body, blade, bladeWeld, opts);
+	return createBladePose(body, blade, bladeWeld, weaponTemplate, opts);
 }

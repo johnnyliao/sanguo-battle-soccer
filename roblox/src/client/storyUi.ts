@@ -37,6 +37,7 @@ import { unlockedBetween, type Slot } from "shared/cosmetics";
 import { renderLookPage, type LookActions } from "./lookUi";
 import { openLookPreview } from "./previewUi";
 import { canPickOutfit } from "./outfitGate";
+import { isLobbyEnabled } from "shared/placeRole";
 import { setBgm } from "./bgm";
 import { ART, ART4, portraitFor, skillIconFor, SKILL_ICON, WEAPON_ICON } from "./artIds";
 import { artButton, artCard, CARD_ASPECT, picture, type ArtSkin } from "./artUi";
@@ -565,7 +566,10 @@ function sparkle(parent: Instance, count: number): void {
 	}
 }
 
-export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu: () => void } {
+export function createStoryUi(
+	remotes: Remotes,
+	hud: MatchHooks,
+): { showMainMenu: () => void; showCamp: () => void; hideMenus: () => void } {
 	const playerGui = Players.LocalPlayer.WaitForChild("PlayerGui") as PlayerGui;
 	const gui = new Instance("ScreenGui");
 	gui.Name = "StoryGui";
@@ -605,6 +609,8 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 	/** Pre-match loadout: the stage being prepared and the option grid open on it (weapon / special). */
 	let loadoutStage: StageDef | undefined;
 	let loadoutSlot: CampSlot | undefined;
+	/** 營帳頁是從大廳的提示打開的：它的返回鍵回大廳，不回地圖（只在大廳功能開啟時會是 true）。 */
+	let campFromLobby = false;
 
 	const screens: Frame[] = [];
 	const screen = (transparency: number, color: Color3): Frame => {
@@ -831,14 +837,36 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 	const recruitLine = text(panel, "", UDim2.fromScale(0.9, 0.035), UDim2.fromScale(0.05, 0.82));
 	recruitLine.TextColor3 = GOLD;
 	recruitLine.Visible = false;
+	// Party: helper tag (this member only got base xp/coins) and the party member names, both small lines above the recruit line.
+	const helperLine = text(panel, "幫打：只拿經驗與銅錢，關卡進度不變", UDim2.fromScale(0.9, 0.03), UDim2.fromScale(0.05, 0.745));
+	helperLine.TextColor3 = GOLD;
+	helperLine.Visible = false;
+	const partyLine = text(panel, "", UDim2.fromScale(0.9, 0.03), UDim2.fromScale(0.05, 0.78));
+	partyLine.Visible = false;
 	// Recruit banner: the title art with the general's portrait, the name line and sparkles. Built fresh on every recruit.
 	const bannerScreen = screen(0.25, BLACK);
-	const nextBtn = bigArt(panel, "blue", "下一關", UDim2.fromScale(0.28, 0.1), UDim2.fromScale(0.03, 0.86));
-	const retryBtn = bigArt(panel, "gold", "再打一次", UDim2.fromScale(0.28, 0.1), UDim2.fromScale(0.36, 0.86));
-	const mapBtn = bigArt(panel, "blue", "回地圖", UDim2.fromScale(0.28, 0.1), UDim2.fromScale(0.69, 0.86));
+	// Button row: a container spanning the panel's inner width; a horizontal list centres the visible buttons
+	// (hidden ones take no space), so 3 or 4 buttons both sit inside the panel.
+	const resultBtnRow = frame(panel, UDim2.fromScale(0.92, 0.1), UDim2.fromScale(0.04, 0.86), BLACK, 1);
+	const resultBtnList = new Instance("UIListLayout");
+	resultBtnList.FillDirection = Enum.FillDirection.Horizontal;
+	resultBtnList.HorizontalAlignment = Enum.HorizontalAlignment.Center;
+	resultBtnList.VerticalAlignment = Enum.VerticalAlignment.Center;
+	resultBtnList.Padding = new UDim(0.02, 0);
+	resultBtnList.SortOrder = Enum.SortOrder.LayoutOrder;
+	resultBtnList.Parent = resultBtnRow;
+	const nextBtn = bigArt(resultBtnRow, "blue", "下一關", UDim2.fromScale(0.22, 1), UDim2.fromScale(0, 0));
+	nextBtn.LayoutOrder = 1;
+	const retryBtn = bigArt(resultBtnRow, "gold", "再打一次", UDim2.fromScale(0.22, 1), UDim2.fromScale(0, 0));
+	retryBtn.LayoutOrder = 2;
+	const mapBtn = bigArt(resultBtnRow, "blue", "回地圖", UDim2.fromScale(0.22, 1), UDim2.fromScale(0, 0));
+	mapBtn.LayoutOrder = 3;
+	const resultLobbyBtn = bigArt(resultBtnRow, "gold", "返回主城", UDim2.fromScale(0.22, 1), UDim2.fromScale(0, 0));
+	resultLobbyBtn.LayoutOrder = 4;
 	nextBtn.Visible = false;
 	retryBtn.Visible = false;
 	mapBtn.Visible = false;
+	resultLobbyBtn.Visible = false;
 
 	// ---------- toast (built last so it draws above the screens) ----------
 	const toast = text(gui, "", UDim2.fromScale(0.6, 0.06), UDim2.fromScale(0.5, 0.95), new Vector2(0.5, 0.5));
@@ -869,11 +897,28 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 	};
 
 	const showMainMenu = (): void => {
+		campFromLobby = false;
 		hud.clearMatchUi();
 		show(menuScreen);
 		setBgm("menu");
 		refreshLordLabel();
 	};
+
+	/** 大廳：收起所有選單畫面看 3D 主城，並通知伺服器結束比賽（清 InMatch，鏡頭與控制回到大廳）。 */
+	const hideMenus = (): void => {
+		campFromLobby = false;
+		hud.clearMatchUi();
+		show(undefined);
+		const cmd: Command = { cmd: "leaveMatch" };
+		remotes.Command.FireServer(cmd);
+	};
+
+	/** 大廳選單上的「返回主城」按鈕（只在大廳功能開啟時建立）。 */
+	const lobbyBackButton = (parent: Frame, size: UDim2, pos: UDim2): void => {
+		const b = bigArt(parent, "gold", "返回主城", size, pos);
+		b.Activated.Connect(() => hideMenus());
+	};
+	if (isLobbyEnabled()) lobbyBackButton(menuScreen, UDim2.fromScale(0.22, 0.1), UDim2.fromScale(0.39, 0.86));
 
 	const showCountry = (): void => {
 		show(countryScreen);
@@ -1125,8 +1170,10 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 		const info = classInfo(cls);
 		const campTop = headerTopPx();
 		const bodyTop = campTop + HEADER_H + HEADER_PAD;
-		const back = bigArt(campScreen, "blue", "返回地圖", new UDim2(0.16, 0, 0, HEADER_H), new UDim2(0.02, 0, 0, campTop));
+		const back = bigArt(campScreen, "blue", campFromLobby ? "返回主城" : "返回地圖", new UDim2(0.16, 0, 0, HEADER_H), new UDim2(0.02, 0, 0, campTop));
 		back.Activated.Connect(() => leaveCamp());
+		// 從地圖進營帳時，另外給一個直接回主城的按鈕。
+		if (isLobbyEnabled() && !campFromLobby) lobbyBackButton(campScreen, new UDim2(0.16, 0, 0, HEADER_H), new UDim2(0.19, 0, 0, campTop));
 		text(campScreen, "主公營帳", new UDim2(0.3, 0, 0, HEADER_H), new UDim2(0.35, 0, 0, campTop));
 		const lookBtn = bigArt(campScreen, "gold", "外觀", new UDim2(0.16, 0, 0, HEADER_H), new UDim2(0.8, 0, 0, campTop));
 		lookBtn.Activated.Connect(() => showLook());
@@ -1231,10 +1278,19 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 		setBgm("menu");
 	};
 
-	/** Leaves the lord camp for the stage map. */
+	/** 大廳的營帳提示：打開營帳頁，返回鍵回大廳。 */
+	const showCampFromLobby = (): void => {
+		campFromLobby = true;
+		showCamp();
+		// 沒有流派時 showCamp 會轉去地圖／主選單，那就不算從大廳進的。
+		if (!campScreen.Visible) campFromLobby = false;
+	};
+
+	/** Leaves the lord camp for the stage map (or for the lobby when it was opened from there). */
 	const leaveCamp = (): void => {
 		campSlot = undefined;
-		showMap();
+		if (campFromLobby) hideMenus();
+		else showMap();
 	};
 
 	/** Appearance page (camp → 外觀). Rebuilt from the profile; taps send the cosmetic commands. */
@@ -1288,6 +1344,7 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 			showMainMenu();
 			return;
 		}
+		campFromLobby = false;
 		hud.clearMatchUi();
 		setBgm("menu");
 		const country = p.country;
@@ -1308,6 +1365,7 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 		const headTop = headerTopPx();
 		const back = bigArt(mapScreen, "blue", "返回主選單", new UDim2(0.145, 0, 0, HEADER_H), new UDim2(0.01, 0, 0, headTop));
 		back.Activated.Connect(() => showMainMenu());
+		if (isLobbyEnabled()) lobbyBackButton(mapScreen, new UDim2(0.15, 0, 0, HEADER_H), new UDim2(0.43, 0, 0, headTop));
 		text(mapScreen, "第一章", new UDim2(0.07, 0, 0, HEADER_H), new UDim2(0.165, 0, 0, headTop));
 		const campBtn = bigArt(mapScreen, "gold", "主公營帳", new UDim2(0.16, 0, 0, HEADER_H), new UDim2(0.24, 0, 0, headTop));
 		campBtn.Activated.Connect(() => showCamp());
@@ -1733,6 +1791,10 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 		const recruited = r.recruited;
 		recruitLine.Visible = recruited !== undefined;
 		if (recruited !== undefined) recruitLine.Text = `收服 ${nameOf(recruited)}！`;
+		const names = r.partyNames;
+		helperLine.Visible = r.helper === true;
+		partyLine.Visible = names !== undefined && names.size() >= 2;
+		if (names !== undefined && names.size() >= 2) partyLine.Text = `隊伍：${names.join("、")}`;
 		const levelUp = r.levelAfter > r.levelBefore;
 		lvFlash.Text = `Lv ${r.levelAfter}`;
 		lvFlash.Visible = false;
@@ -1744,6 +1806,7 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 		nextBtn.Visible = false;
 		retryBtn.Visible = false;
 		mapBtn.Visible = false;
+		resultLobbyBtn.Visible = false;
 		const startXp = matchLevel === r.levelBefore ? matchXp : 0;
 		if (barTween !== undefined) barTween.Cancel();
 		barTween = undefined;
@@ -1786,6 +1849,7 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 			nextBtn.Visible = r.won && r.stageId < LAST_STAGE_ID;
 			retryBtn.Visible = true;
 			mapBtn.Visible = true;
+			resultLobbyBtn.Visible = isLobbyEnabled();
 			if (r.rankUp !== undefined) showPromotion(resultScreen, r.rankUp.from, r.rankUp.to);
 		});
 	};
@@ -1839,6 +1903,11 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 			showMap();
 		});
 	});
+	resultLobbyBtn.Activated.Connect(() => {
+		// Stop any pending result animation first, then hide the result and go back to the main-city lobby.
+		resultToken++;
+		hideMenus();
+	});
 
 	profileRemotes.ProfileChanged.OnClientEvent.Connect((p: unknown) => {
 		const updated = p as Profile;
@@ -1869,7 +1938,11 @@ export function createStoryUi(remotes: Remotes, hud: MatchHooks): { showMainMenu
 
 	showMainMenu();
 	task.spawn(() => {
-		refreshProfile();
+		const p = refreshProfile();
+		// 大廳：老玩家直接看 3D 主城；新玩家（還沒選國家、流派或第一員大將）留在選單走原本的新手流程。
+		if (isLobbyEnabled() && p !== undefined && p.country !== undefined && p.lordClass !== undefined && p.starter !== undefined) {
+			hideMenus();
+		}
 	});
-	return { showMainMenu };
+	return { showMainMenu, showCamp: showCampFromLobby, hideMenus };
 }

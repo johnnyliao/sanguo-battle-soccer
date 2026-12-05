@@ -224,3 +224,16 @@ export const PART_ICON: Record<string, string> = {
 	beast_xuangui: "rbxassetid://83811445437326",
 	beast_jinlong: "rbxassetid://96668193302861",
 };
+
+/** 第 5 批（主城／組隊），美術圖還沒到，空字串＝用純色 UI。 */
+export const ART5: Record<string, string> = {
+	sign_chuzheng: "",
+	sign_yingzhang: "",
+	sign_leitai: "",
+	sign_mingjiang: "",
+	leaderboard_frame: "",
+	title_badge: "",
+	party_invite: "",
+	party_panel: "",
+	party_leader: "",
+};

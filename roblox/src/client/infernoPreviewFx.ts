@@ -1,16 +1,9 @@
-/** Visual props and effects for the Inferno fitting-room preset. */
-import { createBladeAttack, createImpactFx, impactShake, type AttackVariant, type BladeAttack, type ImpactFx } from "./bladeAttack";
-import { attachDragonBlade, weaponRoot } from "./dragonBlade";
+/** Visual props and effects for the Inferno outfit (fitting room and match): dragon-head flames, cape and feet fire, glow. The dragon blade and its fire live in weaponFx.ts. */
 import { releaseInfernoBody, syncInfernoBody } from "./infernoArmor";
-import { LORD_WHIRL_TICKS } from "shared/game/sim/constants";
-import { TICK_RATE } from "shared/net";
 
-/** How long the lord's 旋風斬 (whirl) spins, in seconds. */
-const WHIRL_SECONDS = LORD_WHIRL_TICKS / TICK_RATE;
-
-const FIRE4 = "rbxassetid://17703378809";
+export const FIRE4 = "rbxassetid://17703378809";
 const GROUND4 = "rbxassetid://17703352839";
-const coal = Color3.fromRGB(34, 22, 25);
+export const coal = Color3.fromRGB(34, 22, 25);
 const flameColor = new ColorSequence([
 	new ColorSequenceKeypoint(0, Color3.fromRGB(255, 250, 210)),
 	new ColorSequenceKeypoint(0.3, Color3.fromRGB(255, 190, 60)),
@@ -23,19 +16,19 @@ const flameAlpha = new NumberSequence([
 	new NumberSequenceKeypoint(0.75, 0.2),
 	new NumberSequenceKeypoint(1, 1),
 ]);
-const coreColor = new ColorSequence([
+export const coreColor = new ColorSequence([
 	new ColorSequenceKeypoint(0, Color3.fromRGB(255, 240, 180)),
 	new ColorSequenceKeypoint(1, Color3.fromRGB(255, 200, 80)),
 ]);
-const bodyColor = new ColorSequence([
+export const bodyColor = new ColorSequence([
 	new ColorSequenceKeypoint(0, Color3.fromRGB(255, 140, 40)),
 	new ColorSequenceKeypoint(1, Color3.fromRGB(255, 80, 20)),
 ]);
-const tipColor = new ColorSequence([
+export const tipColor = new ColorSequence([
 	new ColorSequenceKeypoint(0, Color3.fromRGB(200, 40, 10)),
 	new ColorSequenceKeypoint(1, Color3.fromRGB(80, 10, 5)),
 ]);
-const tipAlpha = new NumberSequence([new NumberSequenceKeypoint(0, 0.3), new NumberSequenceKeypoint(1, 1)]);
+export const tipAlpha = new NumberSequence([new NumberSequenceKeypoint(0, 0.3), new NumberSequenceKeypoint(1, 1)]);
 const smokeColor = new ColorSequence([
 	new ColorSequenceKeypoint(0, Color3.fromRGB(40, 30, 30)),
 	new ColorSequenceKeypoint(1, Color3.fromRGB(40, 30, 30)),
@@ -45,11 +38,11 @@ const smokeAlpha = new NumberSequence([
 	new NumberSequenceKeypoint(0.3, 0.85),
 	new NumberSequenceKeypoint(1, 1),
 ]);
-const emberColor = new ColorSequence([
+export const emberColor = new ColorSequence([
 	new ColorSequenceKeypoint(0, Color3.fromRGB(255, 170, 60)),
 	new ColorSequenceKeypoint(1, Color3.fromRGB(255, 90, 20)),
 ]);
-const emberAlpha = new NumberSequence([
+export const emberAlpha = new NumberSequence([
 	new NumberSequenceKeypoint(0, 0),
 	new NumberSequenceKeypoint(0.8, 0.2),
 	new NumberSequenceKeypoint(1, 1),
@@ -60,16 +53,6 @@ export interface InfernoPreviewFx {
 	frame(dt: number, foot: Vector3, facing: Vector3, running: boolean): void;
 	entrance(): void;
 	goal(): void;
-	/** Normal-attack animation (inferno only; other outfits leave these undefined). */
-	attack?(): void;
-	/** A special just started (mode = the sim's specialMode). Only "whirl" changes the match FX. */
-	special?(mode: string): void;
-	/** QA: hold the attack at phase 0..1; undefined (or negative) resumes. */
-	freezeAttack?(phase?: number): void;
-	/** Pick the keyframe animation of the attack ("A" | "B" | "C"). */
-	attackVariant?(variant: AttackVariant): void;
-	/** Camera shake of the attack's impact this frame (camera-space offset in studs, roll in radians); undefined when idle. */
-	impactShake?(): { offset: Vector3; roll: number } | undefined;
 	destroy(): void;
 }
 
@@ -82,7 +65,7 @@ interface Breath {
 
 type Shape = (target: ParticleEmitter, strength: number) => void;
 
-interface Rated {
+export interface Rated {
 	emitter: ParticleEmitter;
 	base: number;
 	breath?: Breath;
@@ -96,7 +79,7 @@ interface Flicker {
 	breath?: Breath;
 }
 
-function part(parent: Instance, name: string, size: Vector3, color: Color3, shape: Enum.PartType, material: Enum.Material): Part {
+export function part(parent: Instance, name: string, size: Vector3, color: Color3, shape: Enum.PartType, material: Enum.Material): Part {
 	const result = new Instance("Part");
 	result.Name = name;
 	result.Size = size;
@@ -113,7 +96,7 @@ function part(parent: Instance, name: string, size: Vector3, color: Color3, shap
 	return result;
 }
 
-function attachment(parent: Instance, name: string, cframe = new CFrame()): Attachment {
+export function attachment(parent: Instance, name: string, cframe = new CFrame()): Attachment {
 	const handle = new Instance("Attachment");
 	handle.Name = name;
 	handle.CFrame = cframe;
@@ -126,7 +109,7 @@ function grow(from: number, to: number): NumberSequence {
 }
 
 /** Flame size curve: grows to `peak` at mid-life, then shrinks to nothing. */
-function flameSize(start: number, peak: number): NumberSequence {
+export function flameSize(start: number, peak: number): NumberSequence {
 	return new NumberSequence([
 		new NumberSequenceKeypoint(0, start),
 		new NumberSequenceKeypoint(0.5, peak),
@@ -145,7 +128,7 @@ function breathed(start: number, peak: number, speedLo: number, speedHi: number)
 }
 
 /** Creates an emitter that is driven by the rate multiplier in frame() (optionally breath-driven). */
-function emitter(parent: Instance, name: string, texture: string, base: number, rated: Rated[], breath?: Breath, shape?: Shape): ParticleEmitter {
+export function emitter(parent: Instance, name: string, texture: string, base: number, rated: Rated[], breath?: Breath, shape?: Shape): ParticleEmitter {
 	const result = new Instance("ParticleEmitter");
 	result.Name = name;
 	result.Texture = texture;
@@ -158,7 +141,7 @@ function emitter(parent: Instance, name: string, texture: string, base: number, 
 }
 
 /** Flipbook look shared by all fire sprites; size, lifetime and speed are set by the caller. */
-function flipbook(target: ParticleEmitter, layout: Enum.ParticleFlipbookLayout): void {
+export function flipbook(target: ParticleEmitter, layout: Enum.ParticleFlipbookLayout): void {
 	target.FlipbookLayout = layout;
 	target.FlipbookMode = Enum.ParticleFlipbookMode.OneShot;
 	target.Orientation = Enum.ParticleOrientation.FacingCamera;
@@ -169,7 +152,7 @@ function flipbook(target: ParticleEmitter, layout: Enum.ParticleFlipbookLayout):
 }
 
 /** Warm orange point light; brightness is driven by the flicker in frame(). */
-function warmLight(parent: Instance, name: string, range: number, brightness: number): PointLight {
+export function warmLight(parent: Instance, name: string, range: number, brightness: number): PointLight {
 	const light = new Instance("PointLight");
 	light.Name = name;
 	light.Color = Color3.fromRGB(255, 120, 40);
@@ -181,7 +164,7 @@ function warmLight(parent: Instance, name: string, range: number, brightness: nu
 }
 
 /** Smooth flicker noise in [-1, 1]; each seed gives its own curve. */
-function noise(time: number, seed: number): number {
+export function noise(time: number, seed: number): number {
 	return math.clamp(math.noise(time * 8, seed) * 2, -1, 1);
 }
 
@@ -194,7 +177,7 @@ export function createInfernoPreviewFx(avatar: Model, gear: Folder, stage: Insta
 	return buildInfernoFx(avatar, gear, stage, "InfernoPreviewEffects", true);
 }
 
-/** Match-side Inferno FX: the same fire, dragon blade and blade attack as the preview, without the preview-only extras. */
+/** Match-side Inferno FX: the same dragon-head flames as the preview, without the preview-only extras (the blade is in weaponFx.ts). */
 export interface InfernoMatchFx {
 	/** Once per render frame. `foot` is the lord's world foot position; `facing` is unused (the fire follows the body); `running` drives the faster flames. */
 	frame(dt: number, foot: Vector3, facing: Vector3, running: boolean): void;
@@ -202,26 +185,14 @@ export interface InfernoMatchFx {
 	entrance(): void;
 	/** Goal burst. */
 	goal(): void;
-	/** Blade attack (slash_B) on the lord's own Animator; replaces the native punch / tackle clip and weapon swing. */
-	attack(): void;
-	/** A special just started (mode = the sim's specialMode). "whirl" burns the dragon blade and trails fire for the spin. */
-	special(mode: string): void;
 	destroy(): void;
 }
 
 /**
- * Match version of the Inferno outfit FX. The lord's native weapon is hidden (the dragon blade is held in the outfit's hand instead).
+ * Match version of the Inferno outfit FX (armour appearance only; the weapon comes from createWeaponFx).
  * No bloom is created: the match already has its MatchBloom in Lighting (worldDecor.ts), which would be a second screen-wide post effect.
  */
 export function createInfernoMatchFx(avatar: Model, gear: Folder, fxParent: Instance): InfernoMatchFx {
-	const weapon = avatar.FindFirstChild("Weapon");
-	if (weapon !== undefined) {
-		for (const d of weapon.GetDescendants()) {
-			if (!d.IsA("BasePart")) continue;
-			d.Transparency = 1;
-			d.CastShadow = false;
-		}
-	}
 	const fx = buildInfernoFx(avatar, gear, fxParent, "InfernoMatchEffects", false);
 	return {
 		frame(dt, foot, facing, running) {
@@ -232,12 +203,6 @@ export function createInfernoMatchFx(avatar: Model, gear: Folder, fxParent: Inst
 		},
 		goal() {
 			fx.goal();
-		},
-		attack() {
-			fx.attack?.();
-		},
-		special(mode) {
-			fx.special?.(mode);
 		},
 		destroy() {
 			fx.destroy();
@@ -446,234 +411,6 @@ function buildInfernoFx(avatar: Model, gear: Folder, parent: Instance, folderNam
 	glow.Parent = torso;
 	owned.push(glow);
 
-	// Dragon flame broadsword in the right hand: flame layers, swirling ribbons, embers and a light, all riding on the blade.
-	const blade = attachDragonBlade(gear);
-	let updateBladeSwirl = (_dt: number): void => {};
-	let attackControl: BladeAttack | undefined;
-	let bladeLight: PointLight | undefined;
-	let slashAge = math.huge;
-	let impactFx: ImpactFx | undefined;
-	// Whirl: seconds since the spin began (huge = none); the blade's fire emitters; the whirl trail switch (blade only).
-	let whirlAge = math.huge;
-	const bladeRated: Rated[] = [];
-	let whirlTrailOn = (_on: boolean): void => {};
-	if (blade !== undefined) {
-		owned.push(weaponRoot(blade));
-		const startAttr = blade.GetAttribute("BladeStart");
-		const endAttr = blade.GetAttribute("BladeEnd");
-		const startFrac = typeIs(startAttr, "Vector3") ? startAttr : new Vector3(0.146, -0.2575, 0);
-		const endFrac = typeIs(endAttr, "Vector3") ? endAttr : new Vector3(-0.498, 0.4987, 0.061);
-		const bladeStart = blade.Size.mul(startFrac);
-		const bladeEnd = blade.Size.mul(endFrac);
-		const along = bladeEnd.sub(bladeStart);
-		const length = along.Magnitude;
-		const axis = along.Unit;
-		const radialA = axis.Cross(Vector3.zAxis).Unit; // in the blade's XY plane, perpendicular to the axis
-		const radialB = axis.Cross(radialA).Unit;
-
-		// Invisible strip along the cutting length, welded to the blade.
-		const strip = part(blade, "InfernoBladeFireStrip", new Vector3(0.3, length, 0.2), coal, Enum.PartType.Block, Enum.Material.SmoothPlastic);
-		strip.Anchored = false;
-		strip.Transparency = 1;
-		const stripPose = CFrame.fromMatrix(bladeStart.add(bladeEnd).div(2), radialA, axis, radialB);
-		strip.CFrame = blade.CFrame.mul(stripPose);
-		const stripWeld = new Instance("Weld");
-		stripWeld.Part0 = blade;
-		stripWeld.Part1 = strip;
-		stripWeld.C0 = stripPose;
-		stripWeld.Parent = strip;
-
-		const bladeCore = emitter(strip, "InfernoBladeCore", FIRE4, 15, rated);
-		flipbook(bladeCore, Enum.ParticleFlipbookLayout.Grid4x4);
-		bladeCore.Color = coreColor;
-		bladeCore.Brightness = 4;
-		bladeCore.Shape = Enum.ParticleEmitterShape.Box;
-		bladeCore.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume;
-		bladeCore.EmissionDirection = Enum.NormalId.Front;
-		bladeCore.Acceleration = new Vector3(0, 5, 0);
-		bladeCore.Size = flameSize(0.15, 0.3);
-		bladeCore.Lifetime = new NumberRange(0.2, 0.35);
-		bladeCore.Speed = new NumberRange(0.2, 0.6);
-		bladeCore.ZOffset = -1.2;
-
-		const bladeBody = emitter(strip, "InfernoBladeFire", FIRE4, 45, rated);
-		flipbook(bladeBody, Enum.ParticleFlipbookLayout.Grid4x4);
-		bladeBody.Color = bodyColor;
-		bladeBody.Brightness = 3;
-		bladeBody.LightEmission = 0.8;
-		bladeBody.Shape = Enum.ParticleEmitterShape.Box;
-		bladeBody.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume;
-		bladeBody.EmissionDirection = Enum.NormalId.Front;
-		bladeBody.Acceleration = new Vector3(0, 5, 0);
-		bladeBody.SpreadAngle = new Vector2(20, 20);
-		bladeBody.Size = flameSize(0.25, 0.5);
-		bladeBody.Lifetime = new NumberRange(0.3, 0.5);
-		bladeBody.Speed = new NumberRange(0.5, 1.2);
-		bladeBody.ZOffset = -1.2;
-
-		const bladeTips = emitter(strip, "InfernoBladeTips", FIRE4, 14, rated);
-		flipbook(bladeTips, Enum.ParticleFlipbookLayout.Grid4x4);
-		bladeTips.Color = tipColor;
-		bladeTips.Transparency = tipAlpha;
-		bladeTips.Brightness = 3;
-		bladeTips.LightEmission = 0.3;
-		bladeTips.Shape = Enum.ParticleEmitterShape.Box;
-		bladeTips.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume;
-		bladeTips.EmissionDirection = Enum.NormalId.Front;
-		bladeTips.Acceleration = new Vector3(0, 5, 0);
-		bladeTips.SpreadAngle = new Vector2(20, 20);
-		bladeTips.Size = flameSize(0.3, 0.6);
-		bladeTips.Lifetime = new NumberRange(0.4, 0.55);
-		bladeTips.Speed = new NumberRange(0.8, 1.4);
-		bladeTips.ZOffset = -1.2;
-
-		const bladeEmbers = emitter(strip, "InfernoBladeEmbers", FIRE4, 10, rated);
-		flipbook(bladeEmbers, Enum.ParticleFlipbookLayout.Grid4x4);
-		bladeEmbers.Color = emberColor;
-		bladeEmbers.Transparency = emberAlpha;
-		bladeEmbers.Brightness = 4;
-		bladeEmbers.Shape = Enum.ParticleEmitterShape.Box;
-		bladeEmbers.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume;
-		bladeEmbers.EmissionDirection = Enum.NormalId.Front;
-		bladeEmbers.Size = new NumberSequence([new NumberSequenceKeypoint(0, 0.07), new NumberSequenceKeypoint(1, 0.04)]);
-		bladeEmbers.Lifetime = new NumberRange(0.6, 1.1);
-		bladeEmbers.Speed = new NumberRange(0.8, 1.6);
-		bladeEmbers.SpreadAngle = new Vector2(30, 30);
-		bladeEmbers.Acceleration = new Vector3(0, 3, 0);
-		bladeEmbers.ZOffset = -1.2;
-
-		for (const entry of rated) {
-			if (entry.emitter.Parent === strip) bladeRated.push(entry);
-		}
-		bladeLight = warmLight(strip, "InfernoBladeLight", 5, 1.2);
-		flickers.push({ light: bladeLight, base: 1.2, seed: 7 });
-
-		// Slash arc: a wide fire trail from the guard to the tip plus a narrow white-hot core trail, enabled only from the
-		// strike to the end of the follow-through.
-		const slashTrail = new Instance("Trail");
-		slashTrail.Name = "InfernoSlashTrail";
-		slashTrail.Attachment0 = attachment(blade, "InfernoSlashA", new CFrame(bladeStart.add(along.mul(0.02))));
-		slashTrail.Attachment1 = attachment(blade, "InfernoSlashB", new CFrame(bladeEnd));
-		slashTrail.Color = new ColorSequence([
-			new ColorSequenceKeypoint(0, Color3.fromRGB(255, 250, 200)),
-			new ColorSequenceKeypoint(0.35, Color3.fromRGB(255, 170, 50)),
-			new ColorSequenceKeypoint(0.7, Color3.fromRGB(255, 80, 20)),
-			new ColorSequenceKeypoint(1, Color3.fromRGB(150, 20, 8)),
-		]);
-		slashTrail.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0.1), new NumberSequenceKeypoint(1, 1)]);
-		slashTrail.WidthScale = new NumberSequence([new NumberSequenceKeypoint(0, 1), new NumberSequenceKeypoint(1, 0.35)]);
-		slashTrail.Lifetime = 0.18;
-		slashTrail.LightEmission = 1;
-		slashTrail.LightInfluence = 0;
-		slashTrail.FaceCamera = true;
-		slashTrail.Enabled = false;
-		slashTrail.Parent = blade;
-		const slashCore = new Instance("Trail");
-		slashCore.Name = "InfernoSlashCore";
-		slashCore.Attachment0 = attachment(blade, "InfernoSlashCoreA", new CFrame(bladeStart.add(along.mul(0.35))));
-		slashCore.Attachment1 = attachment(blade, "InfernoSlashCoreB", new CFrame(bladeEnd));
-		slashCore.Color = new ColorSequence([
-			new ColorSequenceKeypoint(0, Color3.fromRGB(255, 255, 240)),
-			new ColorSequenceKeypoint(1, Color3.fromRGB(255, 215, 120)),
-		]);
-		slashCore.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0), new NumberSequenceKeypoint(1, 1)]);
-		slashCore.WidthScale = new NumberSequence([new NumberSequenceKeypoint(0, 1), new NumberSequenceKeypoint(1, 0.2)]);
-		slashCore.Lifetime = 0.18;
-		slashCore.LightEmission = 1;
-		slashCore.LightInfluence = 0;
-		slashCore.FaceCamera = true;
-		slashCore.Enabled = false;
-		slashCore.Parent = blade;
-
-		// Whirl trail: the blade's outer half leaves a wide fire band as the lord spins, so the trail draws a ring of flame.
-		// Enabled only while a whirl runs (see frame()).
-		const whirlTrail = new Instance("Trail");
-		whirlTrail.Name = "InfernoWhirlTrail";
-		whirlTrail.Attachment0 = attachment(blade, "InfernoWhirlA", new CFrame(bladeStart.add(along.mul(0.5))));
-		whirlTrail.Attachment1 = attachment(blade, "InfernoWhirlB", new CFrame(bladeEnd));
-		whirlTrail.Color = new ColorSequence([
-			new ColorSequenceKeypoint(0, Color3.fromRGB(255, 250, 200)),
-			new ColorSequenceKeypoint(0.4, Color3.fromRGB(255, 150, 40)),
-			new ColorSequenceKeypoint(1, Color3.fromRGB(170, 30, 10)),
-		]);
-		whirlTrail.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0.05), new NumberSequenceKeypoint(1, 1)]);
-		whirlTrail.WidthScale = new NumberSequence([new NumberSequenceKeypoint(0, 1), new NumberSequenceKeypoint(1, 0.2)]);
-		whirlTrail.Lifetime = 0.45;
-		whirlTrail.LightEmission = 1;
-		whirlTrail.LightInfluence = 0;
-		whirlTrail.FaceCamera = true;
-		whirlTrail.Enabled = false;
-		whirlTrail.Parent = blade;
-		whirlTrailOn = (on: boolean): void => {
-			whirlTrail.Enabled = on;
-		};
-
-		const impact = createImpactFx(root);
-		impactFx = impact;
-		const bladeWeld = blade.FindFirstChild("InfernoBladeWeld");
-		const bodyModel = gear.FindFirstChild("InfernoBody");
-		if (bladeWeld !== undefined && bladeWeld.IsA("Weld") && bodyModel !== undefined && bodyModel.IsA("Model")) {
-			attackControl = createBladeAttack(bodyModel, blade, bladeWeld, {
-				lordAvatar: avatar,
-				onSlash: (active) => {
-					slashTrail.Enabled = active;
-					slashCore.Enabled = active;
-					if (active) slashAge = 0;
-				},
-				onBurst: () => {
-					for (const entry of rated) {
-						if (entry.emitter.Parent === strip) entry.emitter.Emit(25);
-					}
-				},
-				// Impact flash, sparks and shock ring at the blade's front sweep point (about 65% along the cutting edge).
-				onImpact: (_forward, right) => {
-					impact.trigger(blade.CFrame.PointToWorldSpace(bladeStart.add(along.mul(0.65))), right);
-				},
-			});
-		}
-
-		// Two flame ribbons wrapping the blade in a helix (180 degrees apart), travelling start -> tip and wrapping.
-		const ribbonColor = new ColorSequence([
-			new ColorSequenceKeypoint(0, Color3.fromRGB(255, 230, 110)),
-			new ColorSequenceKeypoint(0.5, Color3.fromRGB(255, 130, 30)),
-			new ColorSequenceKeypoint(1, Color3.fromRGB(190, 35, 10)),
-		]);
-		const ribbonTaper = new NumberSequence([new NumberSequenceKeypoint(0, 1), new NumberSequenceKeypoint(1, 0)]);
-		const ribbons: { a0: Attachment; a1: Attachment; trail: Trail; phase: number; lastFrac: number }[] = [];
-		for (let i = 0; i < 2; i++) {
-			const a0 = attachment(blade, `InfernoBladeSwirl${i}A`);
-			const a1 = attachment(blade, `InfernoBladeSwirl${i}B`);
-			const trail = new Instance("Trail");
-			trail.Name = `InfernoBladeRibbon${i}`;
-			trail.Attachment0 = a0;
-			trail.Attachment1 = a1;
-			trail.Color = ribbonColor;
-			trail.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0), new NumberSequenceKeypoint(1, 1)]);
-			trail.WidthScale = ribbonTaper;
-			trail.Lifetime = 0.25;
-			trail.LightEmission = 1;
-			trail.LightInfluence = 0;
-			trail.FaceCamera = true;
-			trail.Parent = blade;
-			ribbons.push({ a0, a1, trail, phase: i * math.pi, lastFrac: 0 });
-		}
-		const swirlRadius = 0.25;
-		const swirlSpin = 10; // rad/s
-		const swirlTravel = 0.85; // blade lengths per second
-		updateBladeSwirl = (_dt: number): void => {
-			for (const ribbon of ribbons) {
-				const frac = (time * swirlTravel + ribbon.phase / (2 * math.pi)) % 1;
-				const angle = time * swirlSpin + ribbon.phase;
-				const radial = radialA.mul(math.cos(angle)).add(radialB.mul(math.sin(angle)));
-				const centre = bladeStart.add(along.mul(frac));
-				ribbon.a0.CFrame = new CFrame(centre.add(radial.mul(swirlRadius)));
-				ribbon.a1.CFrame = new CFrame(centre.add(radial.mul(swirlRadius + 0.2)));
-				if (frac < ribbon.lastFrac) ribbon.trail.Clear(); // wrapped back to the grip: no streak along the blade
-				ribbon.lastFrac = frac;
-			}
-		};
-	}
-
 	const burstSeconds = 1.2;
 	const fadeSeconds = 0.4;
 	// Cape flap: swing the cape mesh about its top edge, lifting it behind the runner.
@@ -688,10 +425,6 @@ function buildInfernoFx(avatar: Model, gear: Folder, parent: Instance, folderNam
 			syncInfernoBody(gear);
 			time += dt;
 			burstAge += dt;
-			slashAge += dt;
-			whirlAge += dt;
-			attackControl?.update(dt);
-			impactFx?.update(attackControl?.impactAge() ?? math.huge);
 			if (capeWeld !== undefined && capeBase !== undefined) {
 				// Soft cloth feel: slow easing, a run/idle blend instead of a hard switch, gusty layered waves,
 				// plus a little side sway and twist so the single cape mesh never moves like a rigid board.
@@ -713,20 +446,11 @@ function buildInfernoFx(avatar: Model, gear: Folder, parent: Instance, folderNam
 				entry.scorch.CFrame = new CFrame(entry.part.Position.X, groundY + 0.02, entry.part.Position.Z).mul(CFrame.Angles(0, 0, math.pi / 2));
 				entry.scorch.Transparency = 0.55 - 0.1 * noise(time, entry.seed);
 			}
-			updateBladeSwirl(dt);
-
 			// Three intensity levels: idle 1x, running 2x, burst 4x (eases back over the last 0.4 s of the burst window).
 			const target = running ? 2 : 1;
 			const fade = math.clamp((burstSeconds + fadeSeconds - burstAge) / fadeSeconds, 0, 1);
 			const multiplier = target + (4 - target) * fade;
 			for (const entry of rated) entry.emitter.Rate = entry.base * multiplier;
-			// Whirl: the blade burns at 3x its usual fire and its fire trail is on for the whole spin (the blade turns with the body).
-			const whirling = whirlAge < WHIRL_SECONDS;
-			whirlTrailOn(whirling);
-			if (whirling) {
-				for (const entry of bladeRated) entry.emitter.Rate = entry.base * multiplier * 3;
-			}
-
 			// Dragon breath: each mouth breathes every 2.6-3.4 s; a 0.5 s breath, then 0.3 s ease back.
 			for (const b of breaths) {
 				b.timer -= dt;
@@ -750,9 +474,6 @@ function buildInfernoFx(avatar: Model, gear: Folder, parent: Instance, folderNam
 				const lift = f.breath === undefined ? 1 : 1 + f.breath.strength;
 				f.light.Brightness = f.base * lift * (1 + 0.25 * noise(time, f.seed));
 			}
-			if (bladeLight !== undefined) bladeLight.Brightness *= 1 + 2.5 * math.clamp(1 - slashAge / 0.5, 0, 1);
-			if (whirling && bladeLight !== undefined) bladeLight.Brightness *= 2;
-
 			const base = running ? 2.2 : 1.6;
 			const decay = math.clamp(1 - burstAge / burstSeconds, 0, 1);
 			glow.Brightness = base + (6 - base) * decay + 0.12 * math.sin(time * 23) + 0.08 * math.sin(time * 41);
@@ -769,30 +490,9 @@ function buildInfernoFx(avatar: Model, gear: Folder, parent: Instance, folderNam
 			for (const entry of rated) entry.emitter.Emit(12);
 			for (const entry of mouthRated) entry.emitter.Emit(math.floor(entry.base / 8));
 		},
-		attack() {
-			if (destroyed) return;
-			attackControl?.play();
-		},
-		special(mode) {
-			if (destroyed || mode !== "whirl") return;
-			whirlAge = 0;
-			for (const entry of bladeRated) entry.emitter.Emit(25);
-		},
-		freezeAttack(phase) {
-			if (destroyed) return;
-			attackControl?.setFreeze(phase);
-		},
-		attackVariant(variant) {
-			attackControl?.setVariant(variant);
-		},
-		impactShake() {
-			return attackControl === undefined ? undefined : impactShake(attackControl.impactAge());
-		},
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
-			attackControl?.destroy();
-			impactFx?.destroy();
 			releaseInfernoBody(gear);
 			root.Destroy();
 			bloom?.Destroy();

@@ -1,10 +1,6 @@
 /** Violet lightning outfit for the fitting-room preset: textured arcs, bolts and beams focused on the lion mouths, the cape hem and the soles, a sky strike at the feet on bursts, glowing eyes, and a cape that flutters. */
-import { CHAR_ANIMS } from "./animIds";
 import { releaseInfernoBody, syncInfernoBody } from "./infernoArmor";
-import { attachOutfitWeapon, weaponRoot } from "./dragonBlade";
-import type { WeaponShape } from "./dragonBlade";
 import type { InfernoPreviewFx } from "./infernoPreviewFx";
-import { createLightningSpearPose } from "./lightningSpearPose";
 import { createAimedBeams, createBeam, flipbookEmitter, grow, rand, rerollBeam, spriteEmitter } from "./lightningTextures";
 import type { AimedBeam, BeamSlots, Rated } from "./lightningTextures";
 
@@ -106,9 +102,9 @@ const STRIKE_WIDTH = new Vector2(2.5, 3.5);
 const STRIKE_CURVE = 3;
 const FLASH_SECONDS = 0.15;
 const FLASH_BRIGHTNESS = 4;
-const BURST_SECONDS = 1;
-const FADE_SECONDS = 0.4;
-const BURST_EMIT = 12;
+export const BURST_SECONDS = 1;
+export const FADE_SECONDS = 0.4;
+export const BURST_EMIT = 12;
 /** Textured beams: each focus spot has its own pool. About half are shown at idle, all at running and burst. */
 const BEAM_CURVE = 1.5;
 const BEAM_WIDTH = new Vector2(0.6, 1.4);
@@ -124,31 +120,6 @@ const CAPE_SPARK_RATE = 4;
 const FOOT_ARC_RATE = 12;
 const FOOT_CRACK_RATE = 10;
 const FOOT_SPARK_RATE = 6;
-/** Lightning spear (right hand): blue-white light, sparks and arcs on the spearhead span. */
-const SPEAR_COLOR = Color3.fromRGB(120, 190, 255);
-const SPEAR_SPARK_COLOR = new ColorSequence([
-	new ColorSequenceKeypoint(0, Color3.fromRGB(245, 250, 255)),
-	new ColorSequenceKeypoint(0.5, SPEAR_COLOR),
-	new ColorSequenceKeypoint(1, Color3.fromRGB(40, 110, 255)),
-]);
-const SPEAR_SHAPE: WeaponShape = {
-	gripOffset: Vector3.zero,
-	bladeDir: new Vector3(0, 1, 0),
-	edgeDir: new Vector3(1, 0, 0),
-};
-/** Attachments spread evenly from BladeStart to BladeEnd (inclusive); the light sits on the middle one. */
-const SPEAR_POINTS = 5;
-/** Per point: 16 sparks in total across the 5 points (was 8 on one). */
-const SPEAR_SPARK_RATE = 3.2;
-/** Per point: 10 arcs in total across the 5 points (was 5 on one). */
-const SPEAR_ARC_RATE = 2;
-/** Arc size multiplier for the lower points (the first half, nearer BladeStart). */
-const SPEAR_LOWER_ARC_SCALE = 1.25;
-/** Spear thrust crossfade time. */
-const SPEAR_FADE = 0.15;
-/** Two-handed spear pose (lightningSpearPose.ts). Off: the spear stays on the normal hand weld and the spear animations play alone. */
-const SPEAR_TWO_HAND = true;
-
 interface Eye {
 	/** Bright neon slit: a full-length tapered body plus a tip over the outer half. */
 	mains: BasePart[];
@@ -175,33 +146,6 @@ interface FocusBeams {
 	count: number;
 }
 
-/** Thrust hold for the spear weld (hand-local): blade along the forearm (-Y), edge toward -Z. Same HoldOffset / HoldRot as the template, then ThrustHoldRot (degrees). */
-function thrustHoldC0(): CFrame {
-	const template = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild("lightning_weapon");
-	const offsetAttr = template?.GetAttribute("HoldOffset");
-	const holdOffset = typeIs(offsetAttr, "Vector3") ? offsetAttr : new Vector3(0, -0.05, 0);
-	const rotAttr = template?.GetAttribute("HoldRot");
-	const holdRot = typeIs(rotAttr, "Vector3") ? rotAttr : Vector3.zero;
-	const thrustAttr = template?.GetAttribute("ThrustHoldRot");
-	const thrustRot = typeIs(thrustAttr, "Vector3") ? thrustAttr : Vector3.zero;
-	const dir = new Vector3(0, -1, 0);
-	const edge = new Vector3(0, 0, -1);
-	return CFrame.fromMatrix(holdOffset, dir, edge, dir.Cross(edge))
-		.mul(CFrame.Angles(math.rad(holdRot.X), math.rad(holdRot.Y), math.rad(holdRot.Z)))
-		.mul(CFrame.Angles(math.rad(thrustRot.X), math.rad(thrustRot.Y), math.rad(thrustRot.Z)));
-}
-
-/** Spear clip on the lord's Animator: Action priority so it overrides the native idle / run; the Animation instance lives under `parent`. */
-function loadSpearThrust(animator: Animator, parent: Instance, id: string): AnimationTrack {
-	const anim = new Instance("Animation");
-	anim.AnimationId = id;
-	anim.Parent = parent;
-	const track = animator.LoadAnimation(anim);
-	track.Priority = Enum.AnimationPriority.Action;
-	track.Looped = false;
-	return track;
-}
-
 function findPart(parent: Instance, name: string): BasePart | undefined {
 	const child = parent.FindFirstChild(name);
 	return child?.IsA("BasePart") ? child : undefined;
@@ -222,7 +166,7 @@ function hiddenPart(parent: Instance, name: string): Part {
 	return result;
 }
 
-function attachOn(host: BasePart, offset: Vector3, owned: Instance[]): Attachment {
+export function attachOn(host: BasePart, offset: Vector3, owned: Instance[]): Attachment {
 	const handle = new Instance("Attachment");
 	handle.Position = offset;
 	handle.Parent = host;
@@ -291,7 +235,7 @@ function eyePart(host: BasePart, root: Instance, name: string, localCF: CFrame, 
 export function setEyeImage(_id: string): void {}
 
 /** Tiny falling glow sparks with the white, cyan and violet ramp. The caller sets its rate and burst values. */
-function sparkEmitter(parent: Instance, rate: number): ParticleEmitter {
+export function sparkEmitter(parent: Instance, rate: number): ParticleEmitter {
 	const result = new Instance("ParticleEmitter");
 	result.Name = "LightningSpark";
 	result.Texture = GLOW_DOT;
@@ -620,60 +564,6 @@ export function createLightningPreviewFx(avatar: Model, gear: Folder, stage: Ins
 		}
 	}
 
-	// Lightning spear in the right hand: a blue-white light, sparks and arcs along the spearhead span (BladeStart..BladeEnd, fractions of Size).
-	// Skipped when the lightning_weapon template is missing.
-	const spearLights: PointLight[] = [];
-	const spear = attachOutfitWeapon(gear, "lightning_weapon", "OutfitHandRight", "LightningThunderSpear", new Vector3(0, 0.5, -1), new Vector3(1, 0, 0), SPEAR_SHAPE);
-	if (spear !== undefined) {
-		owned.push(weaponRoot(spear));
-		const startAttr = spear.GetAttribute("BladeStart");
-		const endAttr = spear.GetAttribute("BladeEnd");
-		const startFrac = typeIs(startAttr, "Vector3") ? startAttr : new Vector3(0, 0.3, 0);
-		const endFrac = typeIs(endAttr, "Vector3") ? endAttr : new Vector3(0, 0.5, 0);
-		const spearStart = spear.Size.mul(startFrac);
-		const spearEnd = spear.Size.mul(endFrac);
-		const spearPoints: Attachment[] = [];
-		for (let i = 0; i < SPEAR_POINTS; i++) {
-			spearPoints.push(attachOn(spear, spearStart.Lerp(spearEnd, i / (SPEAR_POINTS - 1)), owned));
-		}
-		const spearMid = spearPoints[math.floor(SPEAR_POINTS / 2)];
-
-		const spearLight = new Instance("PointLight");
-		spearLight.Name = "LightningSpearLight";
-		spearLight.Color = SPEAR_COLOR;
-		spearLight.Range = 8;
-		spearLight.Shadows = false;
-		spearLight.Brightness = 2;
-		spearLight.Parent = spearMid;
-		spearLights.push(spearLight);
-
-		spearPoints.forEach((point, i) => {
-			const sparks = sparkEmitter(point, SPEAR_SPARK_RATE);
-			sparks.Name = "LightningSpearSpark";
-			sparks.Color = SPEAR_SPARK_COLOR;
-			rated.push({ emitter: sparks, base: SPEAR_SPARK_RATE });
-
-			const arc = flipbookEmitter(point, "LightningSpearArc", ARC_FLIP, Enum.ParticleFlipbookMode.OneShot, SPEAR_SPARK_COLOR, rated, SPEAR_ARC_RATE);
-			const sizeScale = i < math.floor(SPEAR_POINTS / 2) ? SPEAR_LOWER_ARC_SCALE : 1;
-			arc.Size = grow(sizeScale * scale, 2.2 * sizeScale * scale);
-			arc.Lifetime = new NumberRange(0.12, 0.25);
-			arc.Speed = new NumberRange(0, 1);
-			arc.SpreadAngle = new Vector2(180, 180);
-		});
-	}
-
-	const spearPose = spear !== undefined && SPEAR_TWO_HAND ? createLightningSpearPose(gear, spear) : undefined;
-
-	// The outfit body mirrors the thrust on the lord's own Animator.
-	const animHost: Instance = avatar.FindFirstChildOfClass("Humanoid") ?? avatar;
-	const animator = animHost.FindFirstChildOfClass("Animator") ?? new Instance("Animator", animHost);
-	const spearThrust = loadSpearThrust(animator, root, CHAR_ANIMS.zhaoyun?.attack ?? "");
-	// Normal hold stored once at equip; the thrust hold is swapped in while the attack track plays. The hand weld is never disabled.
-	const gripWeld = spear?.FindFirstChild("InfernoBladeWeld");
-	const idleGrip = gripWeld?.IsA("Weld") ? gripWeld.C0 : undefined;
-	const thrustGrip = thrustHoldC0();
-	let holdingThrust = false;
-
 	let level = 1;
 	let burstAge = math.huge;
 	let flashAge = FLASH_SECONDS;
@@ -710,16 +600,6 @@ export function createLightningPreviewFx(avatar: Model, gear: Folder, stage: Ins
 		frame(dt, foot, _facing, running) {
 			if (destroyed) return;
 			syncInfernoBody(gear);
-			spearPose?.setIdle(!running);
-
-			// Fallback only (no spear pose): thrust hold while the attack track plays; the normal hold returns once it stops (state compare, so no per-frame writes).
-			if (spearPose === undefined && gripWeld?.IsA("Weld") && idleGrip !== undefined) {
-				const thrusting = spearThrust.IsPlaying;
-				if (thrusting !== holdingThrust) {
-					holdingThrust = thrusting;
-					gripWeld.C0 = thrusting ? thrustGrip : idleGrip;
-				}
-			}
 			time += dt;
 			burstAge += dt;
 			flashAge += dt;
@@ -784,7 +664,6 @@ export function createLightningPreviewFx(avatar: Model, gear: Folder, stage: Ins
 				flickerClock = rand(0.03, 0.08);
 				ambient.Brightness = rand(0.4, 0.8);
 				for (const light of mouthLights) light.Brightness = rand(0.6, 1.4);
-				for (const light of spearLights) light.Brightness = rand(1.5, 2.5);
 			}
 
 			// Eyes: slow 1.5 Hz breathing between solid and 0.15 transparency (never blown out); during the burst and for a moment
@@ -805,20 +684,9 @@ export function createLightningPreviewFx(avatar: Model, gear: Folder, stage: Ins
 			if (destroyed) return;
 			burst();
 		},
-		attack() {
-			if (destroyed) return;
-			if (spearPose !== undefined) {
-				spearPose.thrust();
-				return;
-			}
-			spearThrust.Stop(0);
-			spearThrust.Play(SPEAR_FADE);
-		},
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
-			spearPose?.destroy();
-			spearThrust.Stop(0);
 			releaseInfernoBody(gear);
 			for (const item of owned) item.Destroy();
 			root.Destroy();

@@ -1,5 +1,6 @@
-// One server-side match for one player: the shared sim at 60Hz, AI for every other player, the owner's latched input.
-// Setup, snapshots and events go only to the owner. The caller steps it from Heartbeat with update(dt).
+// One server-side match for one or more human players (a party shares one match): the shared sim at 60Hz, AI for every
+// other player, each human's latched input. Each human gets his own Setup, snapshots and events (with his own humanIdx).
+// The caller steps it from Heartbeat with update(dt).
 import { computeAIInputs, createAIState, type AIState } from "shared/game/ai";
 import { attackDir, autoPkOrders, step, type GameState, type InputFrame } from "shared/game/sim";
 import { getRemotes, SNAPSHOT_EVERY, TICK_RATE, type Setup, type SimEventLite, type TutorialStep } from "shared/net";
@@ -45,10 +46,26 @@ interface TutorialState {
 	holdTicks: number;
 }
 
-/** Human mask for a match: one entry per player (2 * teamSize), true only at humanIdx. */
-function humanMaskFor(teamSize: number, humanIdx: number): boolean[] {
+/** One human in a match: his player, his slot idx and the Setup sent to him (its humanIdx must equal idx). */
+export interface MatchHuman {
+	player: Player;
+	idx: number;
+	setup: Setup;
+}
+
+/** Runtime record of a human: the held buttons and the presses (j/k/l) seen since the last tick, consumed by the next tick. */
+interface HumanSlot {
+	player: Player;
+	idx: number;
+	setup: Setup;
+	held: InputFrame;
+	latch: { j: boolean; k: boolean; l: boolean };
+}
+
+/** Human mask for a match: one entry per player (2 * teamSize), true at every human idx. */
+function humanMaskFor(teamSize: number, humanIdxs: number[]): boolean[] {
 	const mask: boolean[] = [];
-	for (let i = 0; i < 2 * teamSize; i++) mask.push(i === humanIdx);
+	for (let i = 0; i < 2 * teamSize; i++) mask.push(humanIdxs.includes(i));
 	return mask;
 }
 
@@ -62,14 +79,13 @@ function isFulltime(s: GameState): boolean {
 }
 
 export class MatchInstance {
-	readonly player: Player;
 	readonly state: GameState;
+	/** Slot of the first human (the leader); fixed for the whole match. Tutorial and team-wide rules use it (a team = his team). */
 	readonly humanIdx: number;
 	private readonly ai: AIState;
 	private readonly humanMask: boolean[];
-	private held: InputFrame = { moveX: 0, moveY: 0, dash: false, j: false, k: false, l: false };
-	/** Presses (j/k/l) seen since the last tick; consumed by the next tick. */
-	private readonly latch = { j: false, k: false, l: false };
+	/** Humans still in the match (removeHuman drops one; his slot then plays as AI). */
+	private humans: HumanSlot[] = [];
 	/** Events produced since the last Snapshot send. */
 	private pending: SimEventLite[] = [];
 	private acc = 0;
@@ -87,22 +103,31 @@ export class MatchInstance {
 	/** Goal-target stages: the score at the deciding goal (the final result). */
 	private lockedScore: [number, number] | undefined;
 
-	/** Creates the match and sends its Setup to the owner. onFulltime runs once, when the sim reaches fulltime. */
-	constructor(
-		player: Player,
-		state: GameState,
-		seed: number,
-		humanIdx: number,
-		setup: Setup,
-		onFulltime?: (inst: MatchInstance) => void,
-	) {
-		this.player = player;
+	/**
+	 * Creates the match and sends each human his own Setup. humans[0] is the leader (solo: the only human); every human
+	 * has a different idx. onFulltime runs once, when the sim reaches fulltime.
+	 */
+	constructor(humans: MatchHuman[], state: GameState, seed: number, onFulltime?: (inst: MatchInstance) => void) {
+		if (humans.size() === 0) error("MatchInstance: no humans");
+		const first = humans[0];
+		const setup = first.setup;
 		this.state = state;
-		this.humanIdx = humanIdx;
-		// Basic-attack assist for the human only: turns him to the nearest opponent in reach (see assistTurn in the sim).
-		state.players[humanIdx].humanAssist = true;
+		this.humanIdx = first.idx;
+		const idxs: number[] = [];
+		for (const h of humans) {
+			// Basic-attack assist for the humans only: turns him to the nearest opponent in reach (see assistTurn in the sim).
+			state.players[h.idx].humanAssist = true;
+			idxs.push(h.idx);
+			this.humans.push({
+				player: h.player,
+				idx: h.idx,
+				setup: h.setup,
+				held: { moveX: 0, moveY: 0, dash: false, j: false, k: false, l: false },
+				latch: { j: false, k: false, l: false },
+			});
+		}
 		this.ai = createAIState(seed);
-		this.humanMask = humanMaskFor(state.teamSize, humanIdx);
+		this.humanMask = humanMaskFor(state.teamSize, idxs);
 		this.onFulltime = onFulltime;
 		this.goalTarget = setup.goalTarget;
 		this.story = setup.mode === "story";
@@ -111,15 +136,39 @@ export class MatchInstance {
 				? { step: 1, stepTicks: 0, timer: 0, scoreBase: 0, prevCooldown: 0, lostBall: false, holdTicks: 0 }
 				: undefined;
 		if (this.tut !== undefined) this.placeTutorialLordAtStart();
-		remotes.Setup.FireClient(player, setup);
-		if (this.tut !== undefined) remotes.Tutorial.FireClient(player, { step: 1 } as TutorialStep);
+		for (const h of this.humans) {
+			remotes.Setup.FireClient(h.player, h.setup);
+			if (this.tut !== undefined) remotes.Tutorial.FireClient(h.player, { step: 1 } as TutorialStep);
+		}
 	}
 
-	/** Raw held buttons from the owner. Untrusted: coerce every field. */
-	setInput(raw: unknown): void {
+	/** The humans still in the match, in join order (leader first). */
+	humanPlayers(): Player[] {
+		return this.humans.map((h) => h.player);
+	}
+
+	/** Slot idx of this player's lord, or undefined when he is not (or no longer) a human here. */
+	humanIdxOf(player: Player): number | undefined {
+		return this.humans.find((h) => h.player === player)?.idx;
+	}
+
+	/** This player stops being a human: his slot plays as AI from the next tick on, and nothing more is sent to him. */
+	removeHuman(player: Player): void {
+		const i = this.humans.findIndex((h) => h.player === player);
+		if (i < 0) return;
+		const h = this.humans[i];
+		this.humans.remove(i);
+		this.humanMask[h.idx] = false;
+		this.state.players[h.idx].humanAssist = false;
+	}
+
+	/** Raw held buttons from one human. Untrusted: coerce every field. Players who are not humans here are ignored. */
+	setInput(player: Player, raw: unknown): void {
 		if (!typeIs(raw, "table")) return;
+		const h = this.humans.find((x) => x.player === player);
+		if (h === undefined) return;
 		const r = raw as { moveX?: unknown; moveY?: unknown; dash?: unknown; j?: unknown; k?: unknown; l?: unknown };
-		this.held = {
+		h.held = {
 			moveX: toDir(r.moveX),
 			moveY: toDir(r.moveY),
 			dash: r.dash === true,
@@ -127,9 +176,9 @@ export class MatchInstance {
 			k: r.k === true,
 			l: r.l === true,
 		};
-		if (this.held.j) this.latch.j = true;
-		if (this.held.k) this.latch.k = true;
-		if (this.held.l) this.latch.l = true;
+		if (h.held.j) h.latch.j = true;
+		if (h.held.k) h.latch.k = true;
+		if (h.held.l) h.latch.l = true;
 	}
 
 	/** Advances the match by dt seconds of real time (called every Heartbeat). */
@@ -146,8 +195,8 @@ export class MatchInstance {
 			return;
 		}
 
-		// Dev hook (off unless attribute set): DebugStoryWin on the owner ends a running story match as a 1-0 home win.
-		if (this.story && this.player.GetAttribute("DebugStoryWin") === true) {
+		// Dev hook (off unless attribute set): DebugStoryWin on the leader (first human) ends a running story match as a 1-0 home win.
+		if (this.story && this.humans.size() > 0 && this.humans[0].player.GetAttribute("DebugStoryWin") === true) {
 			s.match.score[0] = 1;
 			s.match.score[1] = 0;
 			s.match.phase = "fulltime";
@@ -183,27 +232,32 @@ export class MatchInstance {
 	}
 
 	private sendSnapshot(): void {
-		remotes.Snapshot.FireClient(this.player, buildSnapshot(this.state, this.humanIdx, this.pending));
+		// Every human gets a snapshot built for his own idx; the pending events are shared and cleared once, after all sends.
+		for (const h of this.humans) {
+			remotes.Snapshot.FireClient(h.player, buildSnapshot(this.state, h.idx, this.pending));
+		}
 		this.pending = [];
 	}
 
-	/** One 60Hz sim tick with the owner's latched input. */
+	/** One 60Hz sim tick with every human's latched input. */
 	private runTick(): void {
 		const s = this.state;
 		const wasGoal = s.match.phase === "goal";
 		const inputs = computeAIInputs(s, this.ai, this.humanMask);
-		const held = this.held;
-		inputs[this.humanIdx] = {
-			moveX: held.moveX,
-			moveY: held.moveY,
-			dash: held.dash,
-			j: held.j || this.latch.j,
-			k: held.k || this.latch.k,
-			l: held.l || this.latch.l,
-		};
-		this.latch.j = false;
-		this.latch.k = false;
-		this.latch.l = false;
+		for (const h of this.humans) {
+			const held = h.held;
+			inputs[h.idx] = {
+				moveX: held.moveX,
+				moveY: held.moveY,
+				dash: held.dash,
+				j: held.j || h.latch.j,
+				k: held.k || h.latch.k,
+				l: held.l || h.latch.l,
+			};
+			h.latch.j = false;
+			h.latch.k = false;
+			h.latch.l = false;
+		}
 
 		// Tutorial: the enemy stands still until step 5 (he stays idle through the kick-off after the first goal too).
 		if (this.tut !== undefined && this.tut.step < TUTORIAL_AI_FROM_STEP) {
@@ -232,7 +286,7 @@ export class MatchInstance {
 		// Dev hook (off unless attribute set): press special for player idx 0-9 for one tick.
 		if (game.GetService("Workspace").GetAttribute("DebugNoAISpecial") === true) {
 			for (let i = 0; i < inputs.size(); i++) {
-				if (i !== this.humanIdx) inputs[i] = { ...inputs[i], l: false };
+				if (!this.humanMask[i]) inputs[i] = { ...inputs[i], l: false };
 			}
 		}
 		const dbg = game.GetService("Workspace").GetAttribute("DebugSpecialIdx");
@@ -426,7 +480,7 @@ export class MatchInstance {
 		tut.lostBall = false;
 		tut.holdTicks = 0;
 		if (step === 2 || step === 6) tut.scoreBase = this.state.match.score[0];
-		remotes.Tutorial.FireClient(this.player, { step } as TutorialStep);
+		for (const h of this.humans) remotes.Tutorial.FireClient(h.player, { step } as TutorialStep);
 	}
 
 	/** Ends the tutorial as a home win through the normal fulltime path (the story finish pays the rewards). */

@@ -153,6 +153,11 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		const view = gui.GetAttribute("DebugView");
 		if (view === "front" || view === "side" || view === "back") stage.setView(view);
 	});
+	// QA hook: gui:SetAttribute("DebugWeapon", "dragon_blade"|"thunder_spear") swaps the weapon on the current outfit ("" or anything else = the outfit's own weapon).
+	gui.GetAttributeChangedSignal("DebugWeapon").Connect(() => {
+		const id = gui.GetAttribute("DebugWeapon");
+		stage.setWeapon(typeIs(id, "string") && id !== "" ? id : undefined);
+	});
 	// QA hook: any change to ("DebugRefit") re-fits the current outfit gear from its templates.
 	gui.GetAttributeChangedSignal("DebugRefit").Connect(() => {
 		if (outfit === "none") return;
