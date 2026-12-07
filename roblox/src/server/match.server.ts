@@ -26,10 +26,12 @@ import {
 	effectiveWeapon,
 	isEquippableSpecial,
 	isEquippableWeapon,
+	lordSpecialName,
 	parseLordClass,
 	specialIconKey,
 } from "shared/loadout";
 import { loadProfile, updateProfile } from "./profile";
+import { applyMatchProgress, OUTFIT_GEAR, parseOutfitId, type OutfitId } from "shared/outfits";
 import { MatchInstance, type MatchHuman } from "./matchInstance";
 import { getPartyLeader, getPartyMembers } from "./partyService";
 
@@ -48,31 +50,60 @@ const LOSE_COINS = 10;
 const remotes = getRemotes();
 Players.CharacterAutoLoads = false;
 
-/**
- * Ownership gate for the full battle outfits. Dev feature for now: Studio, and the game owner's own account (user-owned places).
- * Replace the body with a premium ownership check when the outfits are sold.
- */
-function canWearOutfit(player: Player, _outfit: string): boolean {
+/** Ownership gate for the outfits (套裝): owned in the save (earned or bought). Studio may wear any outfit for testing. */
+function canWearOutfit(player: Player, outfit: OutfitId): boolean {
 	if (RunService.IsStudio()) return true;
-	return game.CreatorType === Enum.CreatorType.User && player.UserId === game.CreatorId;
+	return loadProfile(player).outfits.owned.includes(outfit);
 }
 
-/** Player attribute "Outfit" (session only, set by the SetOutfit remote); Workspace.DebugOutfit is a Studio fallback. */
-function applyOutfit(setup: Setup, player: Player, humanIdx: number): void {
-	let value = player.GetAttribute("Outfit");
-	if (value !== "lightning" && value !== "inferno") {
-		value = RunService.IsStudio() ? game.GetService("Workspace").GetAttribute("DebugOutfit") : undefined;
+/**
+ * The outfit the lord wears in a match: the session attribute "Outfit" (set by SetOutfit), else the saved wear, else
+ * (Studio only) Workspace.DebugOutfit. Applied only when the player may wear it.
+ */
+function applyOutfit(setup: Setup, player: Player, humanIdx: number, state: GameState): void {
+	let value = parseOutfitId(player.GetAttribute("Outfit"));
+	if (value === undefined) value = loadProfile(player).outfits.wear;
+	if (value === undefined && RunService.IsStudio()) {
+		value = parseOutfitId(game.GetService("Workspace").GetAttribute("DebugOutfit"));
 	}
-	if ((value !== "lightning" && value !== "inferno") || !canWearOutfit(player, value)) return;
+	if (value === undefined || !canWearOutfit(player, value)) return;
 	const human = setup.players.find((sp) => sp.idx === humanIdx);
 	if (human !== undefined) human.outfit = value;
+	// The outfit's weapon decides the lord's normal attack and special. Only a lord carries a weapon; a general in a quick
+	// match keeps his own.
+	const lord = state.players.find((sp) => sp.idx === humanIdx);
+	if (lord?.weapon === undefined) return;
+	const gear = OUTFIT_GEAR[value];
+	lord.weapon = gear.weapon;
+	lord.specialMode = gear.special;
+	lord.specialKind = "straight";
+	lord.specialName = lordSpecialName(gear.special) ?? gear.special;
+	lord.specialNoBall = true;
+	lord.specialBumpPct = undefined;
+	if (human !== undefined) {
+		human.weapon = lord.weapon;
+		human.specialName = lord.specialName;
+		human.specialMode = lord.specialMode;
+		human.specialIcon = specialIconKey(lord.charId, lord.specialMode);
+	}
 }
 
+/** "none" takes the outfit off; an outfit id puts it on. Owned outfits are written to the save (wear). */
 remotes.SetOutfit.OnServerEvent.Connect((player, raw) => {
 	if (raw === "none") {
 		player.SetAttribute("Outfit", undefined);
-	} else if ((raw === "lightning" || raw === "inferno") && canWearOutfit(player, raw)) {
-		player.SetAttribute("Outfit", raw);
+		updateProfile(player, (p) => {
+			p.outfits.wear = undefined;
+		});
+		return;
+	}
+	const id = parseOutfitId(raw);
+	if (id === undefined || !canWearOutfit(player, id)) return;
+	player.SetAttribute("Outfit", id);
+	if (loadProfile(player).outfits.owned.includes(id)) {
+		updateProfile(player, (p) => {
+			p.outfits.wear = id;
+		});
 	}
 });
 
@@ -173,7 +204,7 @@ function startQuick(player: Player, home: Country): void {
 	const seed = newSeed();
 	const state = createInitialState({ seed, teams: [getTeam(home), getTeam(away)] }, SIZE_PARAMS);
 	const setup = buildSetup(state, home, away, HUMAN_IDX, "quick", undefined, COUNTRY_INFO[away].name);
-	applyOutfit(setup, player, HUMAN_IDX);
+	applyOutfit(setup, player, HUMAN_IDX, state);
 	replaceSession(player, new MatchInstance([{ player, idx: HUMAN_IDX, setup }], state, seed));
 }
 
@@ -285,7 +316,7 @@ function startStory(player: Player, raw: unknown): void {
 				lordSetup.lordClass = lords[i].lordClass;
 				lordSetup.look = resolveLook(mp);
 			}
-			applyOutfit(h.setup, roster[i], party.humanIdx[i]);
+			applyOutfit(h.setup, roster[i], party.humanIdx[i], state);
 		}
 	}
 	const inst = new MatchInstance(humans, state, seed, (done: MatchInstance) => {
@@ -333,6 +364,8 @@ function settleStory(inst: MatchInstance, stage: StageDef, player: Player, party
 	const newRecruit =
 		owns && won && stage.recruit !== undefined && !before.recruited.includes(stage.recruit) ? stage.recruit : undefined;
 
+	const stats = inst.humanStats(player);
+	let outfitLines: string[] = [];
 	const after = updateProfile(player, (p) => {
 		p.lordXp += xp;
 		p.coins += coins;
@@ -345,6 +378,14 @@ function settleStory(inst: MatchInstance, stage: StageDef, player: Player, party
 			if (!p.cleared.includes(key)) p.cleared.push(key);
 			if (newRecruit !== undefined && !p.recruited.includes(newRecruit)) p.recruited.push(newRecruit);
 		}
+		const progress = applyMatchProgress(p.outfits, {
+			won,
+			goals: stats.goals,
+			specials: stats.specials,
+			level: p.lordLevel,
+			hasCleared: (id) => p.cleared.includes(clearedKey(id)),
+		});
+		outfitLines = progress.lines;
 	});
 
 	const tierBefore = rankFor(levelBefore).tier;
@@ -362,12 +403,14 @@ function settleStory(inst: MatchInstance, stage: StageDef, player: Player, party
 	if (tierAfter > tierBefore) result.rankUp = { from: tierBefore, to: tierAfter };
 	if (!owns) result.helper = true;
 	if (partyNames !== undefined) result.partyNames = partyNames;
+	if (outfitLines.size() > 0) result.outfitLines = outfitLines;
 	remotes.StoryResult.FireClient(player, result);
 	print(
 		`[story] result ${player.Name} stage ${stage.id} ${won ? "win" : "loss"} score ${sc[0]}-${sc[1]} ` +
 			`xp +${xp} coins +${coins} Lv ${levelBefore}->${after.lordLevel}` +
 			(newRecruit !== undefined ? ` recruited ${newRecruit}` : "") +
-			(owns ? "" : " helper"),
+			(owns ? "" : " helper") +
+			(outfitLines.size() > 0 ? ` outfit ${outfitLines.join(" | ")}` : ""),
 	);
 }
 

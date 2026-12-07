@@ -208,7 +208,7 @@ function visorZ(host: BasePart, x: number, y: number, front: number): number {
 }
 
 /** Neon eye part welded to `host` at the host-space offset `localCF`. Massless, non-colliding, parented under `root`. */
-function eyePart(host: BasePart, root: Instance, name: string, localCF: CFrame, size: Vector3, color: Color3, transparency: number): Part {
+export function eyePart(host: BasePart, root: Instance, name: string, localCF: CFrame, size: Vector3, color: Color3, transparency: number): Part {
 	const part = new Instance("Part");
 	part.Name = name;
 	part.Size = size;

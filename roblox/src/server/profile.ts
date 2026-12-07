@@ -4,6 +4,7 @@ import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/l
 import { RAW_CHARACTERS } from "shared/game/data";
 import { LORD_MAX_LEVEL } from "shared/rank";
 import { cosmeticDef, SLOTS, type CosmeticsSave } from "shared/cosmetics";
+import { OUTFIT_IDS, sanitizeOutfits, type OutfitsSave } from "shared/outfits";
 import { chooseClassGear, LORD_CLASSES } from "shared/loadout";
 import { clearedKey, isStarterFor, LAST_STAGE_ID, STARTERS, TUTORIAL_STAGE_ID } from "shared/story";
 
@@ -54,6 +55,16 @@ function keyFor(player: Player): string {
 	return "u_" + tostring(player.UserId);
 }
 
+/** Copies the quest progress of every outfit id (a new outfit needs no change here). */
+function copyOutfitQuest(quest: OutfitsSave["quest"]): OutfitsSave["quest"] {
+	const out: OutfitsSave["quest"] = {};
+	for (const id of OUTFIT_IDS) {
+		const entry = quest[id];
+		if (entry !== undefined) out[id] = { ...entry };
+	}
+	return out;
+}
+
 function copyProfile(p: Profile): Profile {
 	return {
 		...p,
@@ -62,6 +73,12 @@ function copyProfile(p: Profile): Profile {
 		owned: { weapons: [...p.owned.weapons], specials: [...p.owned.specials] },
 		loadout: { ...p.loadout },
 		cosmetics: p.cosmetics === undefined ? undefined : { auto: p.cosmetics.auto, picks: { ...p.cosmetics.picks } },
+		outfits: {
+			owned: [...p.outfits.owned],
+			wear: p.outfits.wear,
+			quest: copyOutfitQuest(p.outfits.quest),
+			tokens: { ...p.outfits.tokens },
+		},
 	};
 }
 
@@ -140,6 +157,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		},
 		lordWeapon: parseLordWeapon(r.lordWeapon),
 		cosmetics: sanitizeCosmetics(r.cosmetics),
+		outfits: sanitizeOutfits(r.outfits),
 	};
 	settleLoadout(p);
 	return p;

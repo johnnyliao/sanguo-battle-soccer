@@ -35,6 +35,8 @@ import { lineupFor, type LineupSlot } from "shared/teamBuilder";
 import { nextRank, rankByTier, rankFor, xpToNext } from "shared/rank";
 import { unlockedBetween, type Slot } from "shared/cosmetics";
 import { renderLookPage, type LookActions } from "./lookUi";
+import { OUTFIT_GEAR, parseOutfitId } from "shared/outfits";
+import { renderOutfitPage } from "./outfitUi";
 import { openLookPreview } from "./previewUi";
 import { canPickOutfit } from "./outfitGate";
 import { isLobbyEnabled } from "shared/placeRole";
@@ -710,6 +712,7 @@ export function createStoryUi(
 	// ---------- lord camp (from the stage map header; rebuilt on every profile change) ----------
 	const campScreen = screen(0.05, BG);
 	const lookScreen = screen(0.05, BG);
+	const outfitScreen = screen(0.05, BG);
 
 	// ---------- stage map (rebuilt on every show) ----------
 	const mapScreen = screen(0.08, BG);
@@ -843,6 +846,14 @@ export function createStoryUi(
 	helperLine.Visible = false;
 	const partyLine = text(panel, "", UDim2.fromScale(0.9, 0.03), UDim2.fromScale(0.05, 0.78));
 	partyLine.Visible = false;
+	// Outfit (套裝) progress: one label per line in a stacked box above the helper line; rebuilt on every result.
+	const outfitBox = frame(panel, UDim2.fromScale(0.9, 0.085), UDim2.fromScale(0.05, 0.655), BLACK, 1);
+	outfitBox.Visible = false;
+	const outfitList = new Instance("UIListLayout");
+	outfitList.FillDirection = Enum.FillDirection.Vertical;
+	outfitList.HorizontalAlignment = Enum.HorizontalAlignment.Center;
+	outfitList.VerticalAlignment = Enum.VerticalAlignment.Center;
+	outfitList.Parent = outfitBox;
 	// Recruit banner: the title art with the general's portrait, the name line and sparkles. Built fresh on every recruit.
 	const bannerScreen = screen(0.25, BLACK);
 	// Button row: a container spanning the panel's inner width; a horizontal list centres the visible buttons
@@ -1177,6 +1188,8 @@ export function createStoryUi(
 		text(campScreen, "主公營帳", new UDim2(0.3, 0, 0, HEADER_H), new UDim2(0.35, 0, 0, campTop));
 		const lookBtn = bigArt(campScreen, "gold", "外觀", new UDim2(0.16, 0, 0, HEADER_H), new UDim2(0.8, 0, 0, campTop));
 		lookBtn.Activated.Connect(() => showLook());
+		const outfitBtn = bigArt(campScreen, "gold", "套裝", new UDim2(0.13, 0, 0, HEADER_H), new UDim2(0.66, 0, 0, campTop));
+		outfitBtn.Activated.Connect(() => showOutfit());
 		// Everything below the header goes in body, so its fractions start under the header.
 		const body = frame(campScreen, new UDim2(1, 0, 1, -bodyTop), new UDim2(0, 0, 0, bodyTop), BLACK, 1);
 
@@ -1320,6 +1333,21 @@ export function createStoryUi(
 		if (profile === undefined || profile.lordClass === undefined) return;
 		renderLook();
 		show(lookScreen);
+		setBgm("menu");
+	};
+
+	/** Outfit page (camp → 套裝). Rebuilt from the profile; 穿上／脫下／購買 are sent from outfitUi.ts. */
+	const renderOutfit = (): void => {
+		const p = profile;
+		if (p === undefined || p.lordClass === undefined) return;
+		renderOutfitPage(outfitScreen, p, headerTopPx(), () => showCamp());
+	};
+
+	/** Opens the outfit page from the lord camp. */
+	const showOutfit = (): void => {
+		if (profile === undefined || profile.lordClass === undefined) return;
+		renderOutfit();
+		show(outfitScreen);
 		setBgm("menu");
 	};
 
@@ -1621,8 +1649,11 @@ export function createStoryUi(
 			showCamp();
 		});
 
-		const weaponNow = effectiveWeapon(cls, p.loadout.weapon);
-		const specialNow = effectiveSpecial(cls, p.loadout.special, p.owned.specials);
+		// A worn outfit brings its own weapon and special (the same rule as the server's applyOutfit), so the picks are fixed.
+		const worn = parseOutfitId(game.GetService("Players").LocalPlayer.GetAttribute("Outfit")) ?? p.outfits.wear;
+		const outfitGear = worn !== undefined ? OUTFIT_GEAR[worn] : undefined;
+		const weaponNow = outfitGear !== undefined ? `lord_${outfitGear.weapon}` : effectiveWeapon(cls, p.loadout.weapon);
+		const specialNow = outfitGear?.special ?? effectiveSpecial(cls, p.loadout.special, p.owned.specials);
 		const picks: { key: CampSlot; label: string; value: string; icon: string | undefined }[] = [
 			{ key: "weapon", label: "武器", value: weaponItemName(weaponNow), icon: weaponArt(weaponNow) },
 			{ key: "special", label: "大招", value: specialItemName(specialNow), icon: specialIcon(specialNow) },
@@ -1634,6 +1665,7 @@ export function createStoryUi(
 			slotIcon(box, pick.icon, UDim2.fromScale(0.2, 0.8), UDim2.fromScale(0.03, 0.1));
 			text(box, pick.value, UDim2.fromScale(0.68, 0.42), UDim2.fromScale(0.25, 0.45));
 			box.Activated.Connect(() => {
+				if (outfitGear !== undefined) return;
 				loadoutSlot = pick.key;
 				renderLoadout();
 			});
@@ -1795,6 +1827,16 @@ export function createStoryUi(
 		helperLine.Visible = r.helper === true;
 		partyLine.Visible = names !== undefined && names.size() >= 2;
 		if (names !== undefined && names.size() >= 2) partyLine.Text = `隊伍：${names.join("、")}`;
+		const outfitLines = r.outfitLines ?? [];
+		for (const c of outfitBox.GetChildren()) {
+			if (c.IsA("TextLabel")) c.Destroy();
+		}
+		outfitBox.Visible = outfitLines.size() > 0;
+		for (const line of outfitLines) {
+			const l = text(outfitBox, line, UDim2.fromScale(1, 1 / outfitLines.size()), UDim2.fromScale(0, 0));
+			const [unlockAt] = string.find(line, "解鎖套裝", 1, true);
+			if (unlockAt !== undefined) l.TextColor3 = GOLD;
+		}
 		const levelUp = r.levelAfter > r.levelBefore;
 		lvFlash.Text = `Lv ${r.levelAfter}`;
 		lvFlash.Visible = false;
@@ -1916,6 +1958,7 @@ export function createStoryUi(
 		if (pendingClass && classChoice !== undefined && updated.lordClass === classChoice) afterClass();
 		if (campScreen.Visible) renderCamp();
 		if (lookScreen.Visible) renderLook();
+		if (outfitScreen.Visible) renderOutfit();
 		if (loadoutScreen.Visible) renderLoadout();
 		if (pendingStarter && updated.starter !== undefined) goToTutorialAfterStarter();
 	});

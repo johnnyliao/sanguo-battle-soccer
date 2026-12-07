@@ -84,7 +84,7 @@ export interface SetupPlayer {
 	rankTier?: number; // only on the lord (story): rank tier 1..11 (shared/rank.ts), drives the gear look and title
 	lordClass?: string; // only on the lord (story): class (流派), drives the gear colours
 	look?: LookMap; // only on the lord (story): the cosmetic parts worn (shared/cosmetics.ts resolveLook)
-	outfit?: string; // Studio dev switch only (Workspace attribute DebugOutfit): full outfit "lightning" | "inferno" worn by the human
+	outfit?: string; // Studio dev switch only (Workspace attribute DebugOutfit): full outfit "lightning" | "inferno" | "gale" worn by the human
 }
 
 /** Sent once when a match starts. */
@@ -115,6 +115,7 @@ export interface StoryResult {
 	rankUp?: { from: number; to: number }; // rank tiers (shared/rank.ts), only when this result crosses a rank
 	helper?: boolean; // party only: this member had not unlocked the stage, so he got only base xp/coins (no progress, recruit or loot)
 	partyNames?: string[]; // party only: display names of all humans in the match
+	outfitLines?: string[]; // outfit (套裝) progress lines after this match, only when there are any
 }
 
 export interface SnapPlayer {
@@ -201,7 +202,7 @@ export interface Remotes {
 	Snapshot: RemoteEvent; // server -> client: (snap: Snapshot)
 	StoryResult: RemoteEvent; // server -> client: (result: StoryResult)
 	Tutorial: RemoteEvent; // server -> client: (step: TutorialStep)
-	SetOutfit: RemoteEvent; // client -> server: (outfit: "none" | "lightning" | "inferno") battle outfit, session only
+	SetOutfit: RemoteEvent; // client -> server: (outfit: "none" | "lightning" | "inferno" | "gale") outfit; owned ones are saved as worn (profile.outfits.wear)
 }
 
 /** Server creates the folder + remotes; clients wait for them. */

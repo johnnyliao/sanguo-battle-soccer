@@ -7,6 +7,8 @@ import { CHAR_ANIMS } from "./animIds";
 import { createBladeAttack, createImpactFx, impactShake, type AttackVariant, type BladeAttack, type ImpactFx } from "./bladeAttack";
 import { weaponRoot } from "./dragonBlade";
 import { ARC_FLIP, attachOn, BURST_EMIT, BURST_SECONDS, FADE_SECONDS, sparkEmitter } from "./lightningPreviewFx";
+import { createFanFx } from "./fanFx";
+import { createSpearImpact, type SpearImpact } from "./spearImpactFx";
 import { createSpearPose } from "./spearPose";
 import { attachWarlordWeapon, type WeaponDef, type WeaponKind } from "./warlordWeapons";
 import { OUTFIT_BODY, OUTFIT_WEAPON_WELD } from "./warlordRig";
@@ -40,6 +42,8 @@ const SPEAR_ARC_RATE = 2;
 const SPEAR_LOWER_ARC_SCALE = 1.25;
 /** Spear thrust crossfade time. */
 const SPEAR_FADE = 0.15;
+/** Default thrust duration; keep equal to THRUST_SECONDS in spearPose.ts. */
+const SPEAR_THRUST_SECONDS = 0.5;
 /** Two-handed spear pose (spearPose.ts). Off: the spear stays on the normal hand weld and the spear animations play alone. */
 const SPEAR_TWO_HAND = true;
 
@@ -79,7 +83,7 @@ export interface WeaponFx {
 	entrance(): void;
 	/** Goal burst. */
 	goal(): void;
-	/** Normal attack: blade slash or spear thrust. */
+	/** Normal attack: blade slash, spear thrust or fan cast. */
 	attack(): void;
 	/** A special just started (mode = the sim's specialMode). Only the blade reacts ("whirl"). */
 	special?(mode: string): void;
@@ -92,9 +96,20 @@ export interface WeaponFx {
 	destroy(): void;
 }
 
-/** Creates the FX of `weapon` held by `avatar` (its outfit `gear`); undefined when the weapon template or hand is missing. */
-export function createWeaponFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: Instance): WeaponFx | undefined {
-	return weapon.kind === "blade" ? createBladeFx(weapon, avatar, gear, parent) : createSpearFx(weapon, avatar, gear, parent);
+/** Camera kick only for the human's lord: in a match its model carries a gold ring; the try-on stage has none. */
+function isLocalLord(avatar: Model): boolean {
+	const ring = avatar.FindFirstAncestorOfClass("Model")?.FindFirstChild("Ring");
+	return !ring?.IsA("BasePart") || ring.Color === Color3.fromRGB(255, 215, 0);
+}
+
+/**
+ * Creates the FX of `weapon` held by `avatar` (its outfit `gear`); undefined when the weapon template or hand is missing.
+ * `nativeAttack`: the lord's own attack clip plays on attacks (match, non-blade weapons), so a fan does not load its cast clip.
+ */
+export function createWeaponFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: Instance, nativeAttack = false): WeaponFx | undefined {
+	if (weapon.kind === "blade") return createBladeFx(weapon, avatar, gear, parent);
+	if (weapon.kind === "fan") return createFanFx(weapon, avatar, gear, parent, nativeAttack);
+	return createSpearFx(weapon, avatar, gear, parent);
 }
 
 /** Match: hides the lord's own weapon while an outfit weapon stands in for it (its swing trails stay). */
@@ -427,6 +442,7 @@ function createSpearFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: I
 	let destroyed = false;
 	// Lightning spear in the right hand: a blue-white light, sparks and arcs along the spearhead span (BladeStart..BladeEnd, fractions of Size).
 	const spearLights: PointLight[] = [];
+	let spearImpact: SpearImpact | undefined;
 	const spear = attachWarlordWeapon(gear, weapon, "WarlordSpear");
 	if (spear === undefined) {
 		root.Destroy();
@@ -445,6 +461,9 @@ function createSpearFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: I
 			spearPoints.push(attachOn(spear, spearStart.Lerp(spearEnd, i / (SPEAR_POINTS - 1)), owned));
 		}
 		const spearMid = spearPoints[math.floor(SPEAR_POINTS / 2)];
+		const thrustSecondsAttr = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild(weapon.asset)?.GetAttribute("ThrustSeconds");
+		// Same duration as spearPose's thrust clock (template ThrustSeconds); the FX timeline uses its u breakpoints.
+		spearImpact = createSpearImpact(spear, spearStart, spearEnd, scale, typeIs(thrustSecondsAttr, "number") ? thrustSecondsAttr : SPEAR_THRUST_SECONDS, root, owned);
 
 		const spearLight = new Instance("PointLight");
 		spearLight.Name = "LightningSpearLight";
@@ -498,6 +517,7 @@ function createSpearFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: I
 					gripWeld.C0 = thrusting ? thrustGrip : idleGrip;
 				}
 			}
+			spearImpact?.frame(dt);
 			burstAge += dt;
 			// Three intensity levels: idle 1x, running 2x, burst 4x (eases back over the last 0.4 s of the burst window).
 			const target = running ? 2 : 1;
@@ -524,6 +544,7 @@ function createSpearFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: I
 			if (destroyed) return;
 			if (spearPose !== undefined) {
 				spearPose.thrust();
+				spearImpact?.trigger(isLocalLord(avatar));
 				return;
 			}
 			spearThrust.Stop(0);
@@ -532,6 +553,7 @@ function createSpearFx(weapon: WeaponDef, avatar: Model, gear: Folder, parent: I
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
+			spearImpact?.destroy();
 			spearPose?.destroy();
 			spearThrust.Stop(0);
 			for (const item of owned) item.Destroy();

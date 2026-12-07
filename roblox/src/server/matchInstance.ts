@@ -102,6 +102,10 @@ export class MatchInstance {
 	private goalCelebrateTicks = 0;
 	/** Goal-target stages: the score at the deciding goal (the final result). */
 	private lockedScore: [number, number] | undefined;
+	/** Goals scored per player idx this match (own goals excluded). Read by humanStats for the outfit progress. */
+	private readonly goalsBy: number[] = [];
+	/** Specials cast per player idx this match. Read by humanStats for the outfit progress. */
+	private readonly specialsBy: number[] = [];
 
 	/**
 	 * Creates the match and sends each human his own Setup. humans[0] is the leader (solo: the only human); every human
@@ -113,6 +117,10 @@ export class MatchInstance {
 		const setup = first.setup;
 		this.state = state;
 		this.humanIdx = first.idx;
+		for (let i = 0; i < 2 * state.teamSize; i++) {
+			this.goalsBy.push(0);
+			this.specialsBy.push(0);
+		}
 		const idxs: number[] = [];
 		for (const h of humans) {
 			// Basic-attack assist for the humans only: turns him to the nearest opponent in reach (see assistTurn in the sim).
@@ -150,6 +158,13 @@ export class MatchInstance {
 	/** Slot idx of this player's lord, or undefined when he is not (or no longer) a human here. */
 	humanIdxOf(player: Player): number | undefined {
 		return this.humans.find((h) => h.player === player)?.idx;
+	}
+
+	/** Goals and specials this player's lord has made in this match so far (zeros when he is not a human here). */
+	humanStats(player: Player): { goals: number; specials: number } {
+		const idx = this.humanIdxOf(player);
+		if (idx === undefined) return { goals: 0, specials: 0 };
+		return { goals: this.goalsBy[idx], specials: this.specialsBy[idx] };
 	}
 
 	/** This player stops being a human: his slot plays as AI from the next tick on, and nothing more is sent to him. */
@@ -349,6 +364,12 @@ export class MatchInstance {
 			autoPkOrders(s, -1);
 		}
 		for (const e of s.events) {
+			if (e.type === "goal") {
+				const scorer = e.scorerIdx >= 0 ? s.players[e.scorerIdx] : undefined;
+				if (scorer !== undefined && scorer.team === e.team) this.goalsBy[e.scorerIdx]++;
+			} else if (e.type === "special") {
+				this.specialsBy[e.playerIdx]++;
+			}
 			this.pending.push({ ...e } as SimEventLite);
 		}
 		this.advanceTutorial();

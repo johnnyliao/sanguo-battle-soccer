@@ -1,3 +1,31 @@
+# Goal（2026-12-05 套裝上線：閃電將軍／烈火將軍）
+主公可永久擁有並穿上兩套套裝；取得方式＝遊玩（烈火：任務線；閃電：收集雷紋令）或 Robux 直接買（Game Pass）。
+
+# Constraints / decisions
+- 使用者決定：遊玩取得＋Robux 購買兩條路都要。
+- 存檔 v3：新增 `outfits: { owned: string[]; wear?: string; quest: Record<outfitId,{step,count}>; tokens: Record<outfitId,number> }`；sanitize 舊存檔補空值。套裝定義集中在 shared/outfits.ts（之後加套裝只加一筆）。
+- 進度只在「有獎勵的比賽」（故事關，含組隊幫手）結算時計算；伺服器從 matchInstance 事件累計主公的 進球 / special / hit。
+- 烈火任務線（依序）：1 贏 3 場；2 放大招 10 次；3 單場主公進 2 球；4 打通第一章（stage 8）；5 主公 Lv10。第 3 關先送龍炎寶刀（之後再做單獨裝備）。
+- 閃電雷紋令：贏 3、輸 1、主公每進一球 +1（每場最多 +2）；60 片兌換。
+- 購買：Game Pass（UserOwnsGamePassAsync＋PromptGamePassPurchaseFinished），買到即寫入 owned。Pass id 放 shared/outfits.ts，未建立前為 0＝不顯示購買鍵。建立 Game Pass 前先問使用者價格。
+- canWearOutfit 改成查存檔 owned（Studio 保留全開）；SetOutfit 改成寫存檔 wear，比賽讀存檔。
+
+# Steps
+- [x] 1. shared/outfits.ts 定義＋存檔 v3 欄位與 sanitize — me 定格式／worker — verify: npm run build
+- [x] 2. 伺服器：擁有權檢查、穿脫寫存檔、比賽套用 — me — verify: build
+- [x] 3. 進度累計（matchInstance 統計＋settleStory 結算任務與雷紋令、達成即解鎖、結果畫面提示）— worker — verify: build＋vitest（純函式）
+- [x] 4. 營帳「套裝」分頁：鎖頭、進度條、穿上／脫下、購買鍵 — worker — verify: build
+- [ ] 5. Game Pass：建立兩個 pass（問價格）、伺服器購買處理 — me — verify: Studio 測試購買
+- [ ] 6. Studio 實玩驗證＋截圖給使用者 — worker（studio-checker）
+
+# Lessons learned
+- 2026-12-07 套裝大招沒跟武器走（比賽與出戰準備畫面已改、編譯通過；**使用者尚未重測確認**）：
+  - 原因：applyOutfit 只換外觀（虎風另換普攻），大招仍用存檔 loadout；出戰準備畫面也只讀 loadout。
+  - 作法：shared/outfits.ts 的 OUTFIT_GEAR 定義每套的武器與大招（烈火 sword/whirl、閃電 spear/dragonspear、虎風 fan/featherfan）；match.server.ts 的 applyOutfit（比賽）與 storyUi.ts 的 renderLoadout（出戰準備，穿套裝時兩格固定）都讀它。新增套裝要補一筆。
+  - 營帳頁仍顯示主公自己的裝備；快速比賽的武將不受影響。
+
+---
+
 # Goal（2026-12-03 將軍動作整合）
 動作跟著武器走、將軍只是外觀：刀的動作做一次，烈火／閃電誰拿刀都能用；槍同理。以後烈火可拿槍、閃電可拿刀。
 

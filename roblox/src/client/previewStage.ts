@@ -6,6 +6,7 @@ import { equipInfernoArmor, refitInfernoArmor } from "./infernoArmor";
 import type { AttackVariant } from "./bladeAttack";
 import { createInfernoPreviewFx, type InfernoPreviewFx } from "./infernoPreviewFx";
 import { createLightningPreviewFx } from "./lightningPreviewFx";
+import { createGaleFx } from "./galeFx";
 import { handModeFor, weaponFor } from "./warlordWeapons";
 import { createWeaponFx, type WeaponFx } from "./weaponFx";
 import { createLookFx, type LookFx } from "./lookFx";
@@ -27,7 +28,7 @@ const VIEW_ANGLE = { front: 0, side: math.pi / 2, back: math.pi };
 type View = keyof typeof VIEW_ANGLE;
 type Effect = "entrance" | "goal" | "attack";
 type Fit = { id: string; depth: number; offsetY: number };
-export type Outfit = "none" | "inferno" | "lightning";
+export type Outfit = "none" | "inferno" | "lightning" | "gale";
 
 export interface PreviewStage {
 	setLook(look: LookMap, lordClass: LordClass, fit?: Fit): void;
@@ -52,7 +53,7 @@ export interface PreviewStage {
 }
 
 /** Changes only the preview clone's underclothes and hides its existing props. */
-function applyInfernoBase(avatar: Model, cool = false): () => void {
+function applyInfernoBase(avatar: Model, outfit: Outfit): () => void {
 	const restore: (() => void)[] = [];
 	const weapon = avatar.FindFirstChild("Weapon");
 	for (const child of avatar.GetDescendants()) {
@@ -107,12 +108,18 @@ function applyInfernoBase(avatar: Model, cool = false): () => void {
 	}
 	// Warm, low-key stage light so the red armour reads as lava instead of pink plastic.
 	const stage = avatar.Parent;
-	// Inferno gets a fiery orange rig; the lightning outfit a cold electric blue-violet one (warm light turns it peach).
-	const rig = cool
+	// Inferno gets a fiery orange rig; the lightning outfit a cold electric blue-violet one (warm light turns it peach); gale a jade green one.
+	const rig = outfit === "lightning"
 		? [
 			["KeyLight", 1.1, Color3.fromRGB(200, 215, 255)],
 			["FillLight", 0.5, Color3.fromRGB(70, 70, 150)],
 			["RimLight", 2.2, Color3.fromRGB(130, 110, 255)],
+		] as const
+		: outfit === "gale"
+		? [
+			["KeyLight", 1.1, Color3.fromRGB(250, 250, 240)],
+			["FillLight", 0.5, Color3.fromRGB(120, 135, 130)],
+			["RimLight", 1, Color3.fromRGB(200, 255, 220)],
 		] as const
 		: [
 			["KeyLight", 1.1, Color3.fromRGB(255, 170, 120)],
@@ -133,7 +140,9 @@ function applyInfernoBase(avatar: Model, cool = false): () => void {
 	const Lighting = game.GetService("Lighting");
 	const ambient = Lighting.Ambient;
 	const outdoor = Lighting.OutdoorAmbient;
-	Lighting.Ambient = cool ? Color3.fromRGB(50, 52, 80) : Color3.fromRGB(70, 50, 50);
+	Lighting.Ambient = outfit === "lightning" ? Color3.fromRGB(50, 52, 80)
+		: outfit === "gale" ? Color3.fromRGB(70, 74, 72)
+		: Color3.fromRGB(70, 50, 50);
 	Lighting.OutdoorAmbient = Lighting.Ambient;
 	restore.push(() => { Lighting.Ambient = ambient; Lighting.OutdoorAmbient = outdoor; });
 	return () => restore.forEach((restoreProperty) => restoreProperty());
@@ -304,16 +313,19 @@ export function createPreviewStage(): PreviewStage {
 			for (const banner of bannerInstances) banner.Destroy();
 			bannerInstances.clear();
 			applyLook(avatar.model, {}, lordClass);
-			restoreBase = applyInfernoBase(avatar.model, outfit === "lightning");
+			restoreBase = applyInfernoBase(avatar.model, outfit);
 			const gear = new Instance("Folder");
-			gear.Name = outfit === "inferno" ? "InfernoArmor" : "LightningArmor";
+			gear.Name = outfit === "inferno" ? "InfernoArmor" : outfit === "gale" ? "GaleArmor" : "LightningArmor";
 			gear.Parent = avatar.model;
 			outfitGear = gear;
 			equipInfernoArmor(avatar.model, gear, outfit, handModeFor(outfit, weaponOverride));
 			outfitFx = outfit === "inferno"
 				? createInfernoPreviewFx(avatar.model, gear, folder)
+				: outfit === "gale"
+				? createGaleFx(avatar.model, gear, folder)
 				: createLightningPreviewFx(avatar.model, gear, folder);
 			const weapon = weaponFor(outfit, weaponOverride);
+			// Try-on: no native attack clip plays on the preview, so the fan's own cast clip is loaded (nativeAttack false).
 			weaponFx = weapon === undefined ? undefined : createWeaponFx(weapon, avatar.model, gear, folder);
 			weaponFx?.attackVariant?.(attackVariant);
 			outfitFx.frame(0, CENTER, FACING, running);

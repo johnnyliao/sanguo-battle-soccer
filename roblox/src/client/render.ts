@@ -19,6 +19,7 @@ import { rankByTier } from "shared/rank";
 import { createOffscreenArrow, OffscreenArrow } from "./offscreenArrow";
 import { equipInfernoArmor, releaseInfernoBody, stripLordForOutfit, syncInfernoBody } from "./infernoArmor";
 import { createInfernoMatchFx, type InfernoMatchFx } from "./infernoPreviewFx";
+import { createGaleFx } from "./galeFx";
 import { handModeFor, weaponFor } from "./warlordWeapons";
 import { createWeaponFx, hideNativeWeapon, type WeaponFx } from "./weaponFx";
 
@@ -97,7 +98,7 @@ interface PlayerView {
 	look: LookFx | undefined;
 	/** Gear folder of the full outfit body (SetupPlayer.outfit). */
 	gear: Folder | undefined;
-	/** Inferno outfit armour FX (dragon-head flames, cape and feet fire). Set only for a lord wearing the inferno outfit. */
+	/** Outfit armour FX (inferno: dragon-head flames, cape and feet fire; gale: wind). Set only for a lord wearing one of those outfits. */
 	infernoFx: InfernoMatchFx | undefined;
 	/** Outfit weapon (blade attack or spear thrust, weapon fire). Set for a lord whose outfit has a weapon. */
 	weaponFx: WeaponFx | undefined;
@@ -437,7 +438,7 @@ export class Renderer {
 			if (t === "attack" || t === "slashSwing") {
 				// Blade: the slash replaces the native punch / tackle clip and weapon swing. Spear: the thrust is added on top of the native clip.
 				pv.weaponFx?.attack();
-				if (pv.weaponFx?.kind !== "blade") {
+				if (pv.weaponFx?.kind !== "blade" && pv.weaponFx?.kind !== "fan") {
 					const tackle = t === "attack" && (e["kind"] as string | undefined) === "tackle";
 					triggerAttack(av);
 					swingMatchWeapon(av.model, tackle ? TACKLE_SWING : PUNCH_SWING);
@@ -448,7 +449,7 @@ export class Renderer {
 				// Blade lord: his own special FX (the whirl's blade fire); the native weapon is never swung for him.
 				pv.weaponFx?.special?.(pv.specialMode);
 				// Spear / glaive / axes / hammer: one scripted swing at the start of the special (Zhao Yun's thrust, the war cry chop...).
-				if (pv.weaponFx?.kind !== "blade") {
+				if (pv.weaponFx?.kind !== "blade" && pv.weaponFx?.kind !== "fan") {
 					swingMatchWeapon(av.model, SPECIAL_SWING);
 					pv.trailUntil = math.max(pv.trailUntil, os.clock() + SPECIAL_SWING + 0.15);
 				}
@@ -699,13 +700,15 @@ export class Renderer {
 				gear.Parent = model;
 				equipInfernoArmor(avatar.model, gear, p.outfit, handModeFor(p.outfit));
 				if (p.outfit === "inferno") infernoFx = createInfernoMatchFx(avatar.model, gear, this.actors);
-				// The outfit's weapon (blade or spear) with its pose and FX; it stands in for the lord's own, which is hidden.
+				else if (p.outfit === "gale") infernoFx = createGaleFx(avatar.model, gear, this.actors);
+				// The outfit's weapon (blade, spear or fan) with its pose and FX; it stands in for the lord's own, which is hidden.
 				const weapon = weaponFor(p.outfit);
 				if (weapon !== undefined) {
-					// A blade replaces the native punch / tackle clip.
-					if (weapon.kind === "blade") avatar.noAttackClip = true;
+					// A blade or fan replaces the native punch / tackle clip.
+					if (weapon.kind === "blade" || weapon.kind === "fan") avatar.noAttackClip = true;
 					hideNativeWeapon(avatar.model);
-					weaponFx = createWeaponFx(weapon, avatar.model, gear, this.actors);
+					// Non-blade weapons keep the native attack clip (it plays on every attack), so the fan does not load its own cast clip.
+					weaponFx = createWeaponFx(weapon, avatar.model, gear, this.actors, true);
 				}
 			} else if (wear !== undefined && gearClass !== undefined) {
 				applyLook(avatar.model, wear, gearClass);
@@ -719,7 +722,7 @@ export class Renderer {
 
 		let trails: Trail[] = [];
 		// The blade lord's native weapon is hidden by its FX, so it gets no weapon trails.
-		if (avatar !== undefined && weaponFx?.kind !== "blade") trails = initMatchWeapon(avatar.model, p.charId, avatar.root, p.weapon);
+		if (avatar !== undefined && weaponFx?.kind !== "blade" && weaponFx?.kind !== "fan") trails = initMatchWeapon(avatar.model, p.charId, avatar.root, p.weapon);
 
 		const sheet = SPRITES[p.charId];
 		let sprite: SpriteView | undefined;

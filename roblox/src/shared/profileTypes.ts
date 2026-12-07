@@ -2,13 +2,15 @@
 import type { LordClass } from "shared/game/data";
 import type { LordWeapon } from "shared/net";
 import type { CosmeticsSave } from "shared/cosmetics";
+import { defaultOutfitsSave, type OutfitsSave } from "shared/outfits";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
 export type Country = "shu" | "wei" | "wu";
 
-/** Version 2: lord classes, owned items and loadout (version 1 saves are migrated on load, see loadout.ts settleLoadout). */
-export const PROFILE_VERSION = 2;
+/** Version 2: lord classes, owned items and loadout (version 1 saves are migrated on load, see loadout.ts settleLoadout).
+ *  Version 3: outfits (套裝) ownership, wearing and progress. Older saves read the field as the default. */
+export const PROFILE_VERSION = 3;
 
 /** Items the lord owns: weapon ids (lord_* or a general charId) and special ids (whirl / dragonspear / featherfan or a general charId). */
 export interface OwnedItems {
@@ -37,6 +39,8 @@ export interface Profile {
 	loadout: Loadout;
 	/** Lord cosmetic parts (R3b-2): per-slot picks and the auto flag. Undefined in old saves (read as auto with no picks). */
 	cosmetics?: CosmeticsSave;
+	/** Outfits (套裝): owned, worn, and progress toward unowned ones. */
+	outfits: OutfitsSave;
 	/** Old save field (version 1). Read only by the migration; nothing writes it any more. */
 	lordWeapon?: LordWeapon;
 }
@@ -55,9 +59,10 @@ export function defaultProfile(): Profile {
 		coins: 0,
 		recruited: [],
 		cleared: [],
-			owned: { weapons: [], specials: [] },
-			loadout: {},
+		owned: { weapons: [], specials: [] },
+		loadout: {},
 		cosmetics: { auto: true, picks: {} },
+		outfits: defaultOutfitsSave(),
 	};
 }
 

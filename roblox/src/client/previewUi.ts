@@ -2,6 +2,8 @@ import { COSMETICS, lookForTier, SLOT_NAME, SLOTS, type LookMap, type Slot } fro
 import { LORD_CLASS_INFO, type LordClass } from "shared/game/data";
 import { LORD_CLASSES } from "shared/loadout";
 import { getRemotes } from "shared/net";
+import type { OutfitId } from "shared/outfits";
+import { getProfileRemotes, type Profile } from "shared/profileTypes";
 import { RANKS, rankByTier } from "shared/rank";
 import { canPickOutfit } from "./outfitGate";
 import { PART_ICON } from "./artIds";
@@ -12,6 +14,7 @@ import { createPreviewStage, type Outfit } from "./previewStage";
 
 const Input = game.GetService("UserInputService");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
+const RunService = game.GetService("RunService");
 const Workspace = game.GetService("Workspace");
 
 const PANEL = Color3.fromRGB(21, 27, 38);
@@ -89,6 +92,12 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	let running = false;
 	let pointer: InputObject | undefined;
 	let drag: ((x: number) => void) | undefined;
+	// Ownership from the profile. An outfit you do not own still previews; only 穿上出戰 needs ownership. Studio owns all.
+	let ownedOutfits: OutfitId[] = [];
+	const ownsOutfit = (id: Outfit): boolean => {
+		if (RunService.IsStudio() || id === "none") return true;
+		return ownedOutfits.includes(id);
+	};
 
 	const startDrag = (input: InputObject, update: (x: number) => void): void => {
 		if (pointer !== undefined || (input.UserInputType !== POINTER.MouseButton1 && input.UserInputType !== POINTER.Touch)) return;
@@ -124,7 +133,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	});
 
 	const titleBar = frame(gui, UDim2.fromScale(0.65, 0.08), UDim2.fromScale(0, 0), PANEL, 0.1);
-	const title = text(titleBar, "外觀試衣間", UDim2.fromScale(0.27, 0.66), UDim2.fromScale(0.02, 0.15));
+	const title = text(titleBar, "外觀試衣間", UDim2.fromScale(0.2, 0.66), UDim2.fromScale(0.02, 0.15));
 	title.TextColor3 = GOLD;
 	// Outfit toggles are mutually exclusive: pressing the active one returns to the original look.
 	const toggleOutfit = (id: Outfit): void => {
@@ -134,16 +143,20 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		stage.setOutfit(outfit);
 		refreshMode();
 	};
-	const infernoButton = action(titleBar, "烈火戰神", UDim2.fromScale(0.14, 0.66), UDim2.fromScale(0.36, 0.15), () => toggleOutfit("inferno"));
+	// Three preset buttons share the title row (the title is narrower so the row fits).
+	const infernoButton = action(titleBar, "烈火戰神", UDim2.fromScale(0.13, 0.66), UDim2.fromScale(0.23, 0.15), () => toggleOutfit("inferno"));
 	infernoButton.Name = "InfernoPreset";
 	infernoButton.TextColor3 = GOLD;
-	const lightningButton = action(titleBar, "閃電將軍", UDim2.fromScale(0.14, 0.66), UDim2.fromScale(0.51, 0.15), () => toggleOutfit("lightning"));
+	const lightningButton = action(titleBar, "閃電將軍", UDim2.fromScale(0.13, 0.66), UDim2.fromScale(0.37, 0.15), () => toggleOutfit("lightning"));
 	lightningButton.Name = "LightningPreset";
 	lightningButton.TextColor3 = GOLD;
-	// QA hook (Studio MCP can't click GUI): gui:SetAttribute("DebugOutfit", "lightning"|"inferno"|"none"), ("DebugView", "front"|"side"|"back").
+	const galeButton = action(titleBar, "虎風將軍", UDim2.fromScale(0.13, 0.66), UDim2.fromScale(0.51, 0.15), () => toggleOutfit("gale"));
+	galeButton.Name = "GalePreset";
+	galeButton.TextColor3 = GOLD;
+	// QA hook (Studio MCP can't click GUI): gui:SetAttribute("DebugOutfit", "lightning"|"inferno"|"gale"|"none"), ("DebugView", "front"|"side"|"back").
 	gui.GetAttributeChangedSignal("DebugOutfit").Connect(() => {
 		const id = gui.GetAttribute("DebugOutfit");
-		if (id === "none" || id === "inferno" || id === "lightning") {
+		if (id === "none" || id === "inferno" || id === "lightning" || id === "gale") {
 			outfit = id;
 			stage.setOutfit(outfit);
 			refreshMode();
@@ -153,7 +166,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		const view = gui.GetAttribute("DebugView");
 		if (view === "front" || view === "side" || view === "back") stage.setView(view);
 	});
-	// QA hook: gui:SetAttribute("DebugWeapon", "dragon_blade"|"thunder_spear") swaps the weapon on the current outfit ("" or anything else = the outfit's own weapon).
+	// QA hook: gui:SetAttribute("DebugWeapon", "dragon_blade"|"thunder_spear"|"tiger_fan") swaps the weapon on the current outfit ("" or anything else = the outfit's own weapon).
 	gui.GetAttributeChangedSignal("DebugWeapon").Connect(() => {
 		const id = gui.GetAttribute("DebugWeapon");
 		stage.setWeapon(typeIs(id, "string") && id !== "" ? id : undefined);
@@ -170,22 +183,27 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	action(titleBar, "離開（F8）", UDim2.fromScale(0.19, 0.66), UDim2.fromScale(0.79, 0.15), close);
 
 	// Battle outfit: 穿上出戰 sends the previewed outfit ("none" takes it off) to the server (player attribute Outfit, session only).
-	const OUTFIT_NAME: Record<Outfit, string> = { none: "無", inferno: "烈火將軍", lightning: "閃電將軍" };
+	const OUTFIT_NAME: Record<Outfit, string> = { none: "無", inferno: "烈火將軍", lightning: "閃電將軍", gale: "虎風將軍" };
 	const savedOutfit = game.GetService("Players").LocalPlayer.GetAttribute("Outfit");
-	const equippedLabel = text(gui, `出戰外裝：${savedOutfit === "inferno" || savedOutfit === "lightning" ? OUTFIT_NAME[savedOutfit] : "無"}`, UDim2.fromScale(0.4, 0.04), UDim2.fromScale(0.01, 0.09));
+	const equippedLabel = text(gui, `出戰外裝：${savedOutfit === "inferno" || savedOutfit === "lightning" || savedOutfit === "gale" ? OUTFIT_NAME[savedOutfit] : "無"}`, UDim2.fromScale(0.4, 0.04), UDim2.fromScale(0.01, 0.09));
 	equippedLabel.TextColor3 = GOLD;
 	equippedLabel.Name = "EquippedOutfit";
 	const equip = (id: Outfit): void => {
+		if (!ownsOutfit(id)) return;
 		getRemotes().SetOutfit.FireServer(id);
 		equippedLabel.Text = `出戰外裝：${OUTFIT_NAME[id]}`;
 	};
 	const equipButton = action(titleBar, "穿上出戰", UDim2.fromScale(0.12, 0.66), UDim2.fromScale(0.66, 0.15), () => equip(outfit));
 	equipButton.Name = "EquipOutfit";
 	equipButton.TextColor3 = GOLD;
-	// QA hook: gui:SetAttribute("DebugEquip", "lightning"|"inferno"|"none") equips that outfit for battle without clicking.
+	const unownedHint = text(gui, "預覽中，未擁有（可在營帳套裝頁取得）", UDim2.fromScale(0.4, 0.035), UDim2.fromScale(0.01, 0.135));
+	unownedHint.TextColor3 = GOLD;
+	unownedHint.Name = "UnownedHint";
+	unownedHint.Visible = false;
+	// QA hook: gui:SetAttribute("DebugEquip", "lightning"|"inferno"|"gale"|"none") equips that outfit for battle without clicking.
 	gui.GetAttributeChangedSignal("DebugEquip").Connect(() => {
 		const id = gui.GetAttribute("DebugEquip");
-		if (id === "none" || id === "inferno" || id === "lightning") equip(id);
+		if (id === "none" || id === "inferno" || id === "lightning" || id === "gale") equip(id);
 	});
 
 	const controls = frame(gui, UDim2.fromScale(0.65, 0.12), UDim2.fromScale(0, 0.88), PANEL, 0.1);
@@ -334,15 +352,18 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		const armored = outfit !== "none";
 		const width = armored ? 1 : 0.65;
 		sidebar.Visible = !armored;
-		gearTuner.setVisible(armored);
+		gearTuner.setVisible(armored && RunService.IsStudio()); // dev tuning tool: Studio only
 		titleBar.Size = UDim2.fromScale(width, 0.08);
 		controls.Size = UDim2.fromScale(width, 0.12);
 		dragArea.Size = UDim2.fromScale(armored ? 1 : 0.66, 0.8);
-		title.Text = outfit === "inferno" ? "烈火戰神" : outfit === "lightning" ? "閃電將軍" : "外觀試衣間";
+		unownedHint.Visible = !ownsOutfit(outfit);
+		title.Text = outfit === "inferno" ? "烈火戰神" : outfit === "lightning" ? "閃電將軍" : outfit === "gale" ? "虎風將軍" : "外觀試衣間";
 		infernoButton.Text = outfit === "inferno" ? "返回原搭配" : "烈火戰神";
 		infernoButton.BackgroundColor3 = outfit === "inferno" ? SELECTED : BUTTON;
 		lightningButton.Text = outfit === "lightning" ? "返回原搭配" : "閃電將軍";
 		lightningButton.BackgroundColor3 = outfit === "lightning" ? SELECTED : BUTTON;
+		galeButton.Text = outfit === "gale" ? "返回原搭配" : "虎風將軍";
+		galeButton.BackgroundColor3 = outfit === "gale" ? SELECTED : BUTTON;
 		entrance.BackgroundTransparency = armored || look.entrance !== undefined ? 0.15 : 0.65;
 		goal.BackgroundTransparency = armored || look.goal !== undefined ? 0.15 : 0.65;
 	}
@@ -391,6 +412,18 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		if (resetScroll) list.CanvasPosition = Vector2.zero;
 		refreshLook();
 	}
+
+	// Ownership: read the profile once, then follow ProfileChanged (a purchase or an unlock while the preview is open).
+	const profileRemotes = getProfileRemotes();
+	const applyProfile = (p: Profile): void => {
+		ownedOutfits = p.outfits.owned;
+		if (!closed) refreshMode();
+	};
+	connections.push(profileRemotes.ProfileChanged.OnClientEvent.Connect((p: unknown) => applyProfile(p as Profile)));
+	task.spawn(() => {
+		const [ok, result] = pcall(() => profileRemotes.GetProfile.InvokeServer());
+		if (ok && !closed) applyProfile(result as Profile);
+	});
 
 	refreshParts(true);
 	return close;

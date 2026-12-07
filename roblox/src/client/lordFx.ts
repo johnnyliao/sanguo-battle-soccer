@@ -17,6 +17,7 @@
 import { LORD_DRAGON_HALF_WIDTH, LORD_DRAGON_STEP, LORD_FEATHER_RADIUS, LORD_FEATHER_SLOW_TICKS, LORD_WHIRL_RADIUS, LORD_WINDPUFF_STEP } from "shared/game/sim/constants";
 import { STUDS_PER_PX, TICK_RATE, type SimEventLite, type SnapZone } from "shared/net";
 import * as fx from "./fx";
+import { createQiBall, qiImpact, type QiBall } from "./galeQi";
 import { crossFlash } from "./bladeWave";
 import { shake } from "./camera";
 import * as sfx from "./sfx";
@@ -46,6 +47,9 @@ const FLY_H = 4.5;
 /** Sim px per second -> studs per second. */
 const PX_PER_SEC = TICK_RATE * STUDS_PER_PX;
 const SPEAR_SPEED = LORD_DRAGON_STEP * PX_PER_SEC;
+const Workspace = game.GetService("Workspace");
+/** Qi shot radius (studs). */
+const QI_SIZE = 1.5;
 const PUFF_SPEED = LORD_WINDPUFF_STEP * PX_PER_SEC;
 const WHIRL_R = LORD_WHIRL_RADIUS * STUDS_PER_PX;
 /** Whirl: the lord spins 2.5 turns per second; blades per whirl; fade-out time (s); light shake interval (s). */
@@ -107,9 +111,7 @@ interface PuffView extends ZView {
 	target: Vector3;
 	pos: Vector3;
 	dir: Vector3;
-	t: number;
-	ball: Part;
-	motes: Part[];
+	qi: QiBall;
 }
 
 /** One crescent sword-qi blade: three neon segments (outer tips, middle) and a sword trail on the middle one. */
@@ -223,6 +225,20 @@ export class LordFx implements SpecialModule {
 		this.c = c;
 	}
 
+	/** Flight direction of the qi shot nearest to `p` (its impact is thrown that way). */
+	private puffDir(p: Vector3): Vector3 {
+		let best = new Vector3(1, 0, 0);
+		let bestDist = math.huge;
+		for (const v of this.puffs) {
+			const d = v.pos.sub(p).Magnitude;
+			if (d < bestDist) {
+				bestDist = d;
+				best = v.dir;
+			}
+		}
+		return best;
+	}
+
 	handle(e: SimEventLite): void {
 		const t = e.type;
 		const idx = en(e, "playerIdx");
@@ -240,8 +256,9 @@ export class LordFx implements SpecialModule {
 		else if (t === "windpuffSpawn") fx.burst(this.at(e, FLY_H), JADE, 8, { size: 1, speed: 10, life: 0.35 });
 		else if (t === "windpuffHit") {
 			const p = this.at(e, FLY_H);
-			fx.burst(p, JADE, 12, { size: 1.4, speed: 18, life: 0.45 });
+			qiImpact(Workspace, p, this.puffDir(p), QI_SIZE, this.at(e, 0).Y);
 			hitSpark(p, JADE, 0.6);
+			shakeNear(this.c, p, 0.8, 0.2);
 		} else if (t === "windpuffBall") fx.burst(this.at(e, 1.5), JADE, 8, { size: 1, speed: 12, life: 0.35 });
 		else if (t === "featherStart") this.featherStart(e);
 		else if (t === "featherPull") this.featherPull(e);
@@ -695,33 +712,23 @@ export class LordFx implements SpecialModule {
 
 	private makePuff(z: SnapZone): PuffView {
 		const pos = W(z.x, z.y, FLY_H);
-		const ball = fx.ball(pos, 2.6, JADE, 0.2);
-		const tr = fx.makeTrail(ball, new Vector3(-1, 0, 0), new Vector3(1, 0, 0), JADE);
-		tr.Lifetime = 0.15;
-		tr.Enabled = true;
-		const motes: Part[] = [];
-		for (let i = 0; i < 3; i++) motes.push(fx.ball(pos, 0.9, JADE_PALE, 0.1));
-		return { x: z.x, y: z.y, seen: false, target: pos, pos, dir: dirVec(z.dx ?? 0, z.dy ?? 0), t: 0, ball, motes };
+		const dir = dirVec(z.dx ?? 0, z.dy ?? 0);
+		const qi = createQiBall(Workspace, QI_SIZE);
+		qi.step(0, pos, dir);
+		return { x: z.x, y: z.y, seen: false, target: pos, pos, dir, qi };
 	}
 
 	private updatePuff(v: PuffView, z: SnapZone, dt: number): void {
 		v.target = W(z.x, z.y, FLY_H);
 		v.pos = v.pos.add(v.dir.mul(PUFF_SPEED * dt)).Lerp(v.target, expOut(dt, 12));
-		v.t += dt;
-		v.ball.CFrame = CFrame.lookAt(v.pos, v.pos.add(v.dir));
-		for (let i = 0; i < v.motes.size(); i++) {
-			const a = v.t * 15 + (i / v.motes.size()) * 2 * math.pi;
-			v.motes[i].CFrame = new CFrame(v.pos.add(new Vector3(math.cos(a) * 1.7, math.sin(a * 2) * 0.5, math.sin(a) * 1.7)));
-		}
+		v.qi.step(dt, v.pos, v.dir);
 	}
 
 	private destroyPuff(v: PuffView): void {
-		v.ball.Destroy();
-		for (const m of v.motes) m.Destroy();
+		v.qi.destroy();
 	}
 
 	private dropPuff(v: PuffView): void {
-		fx.burst(v.pos, JADE, 6, { size: 1, speed: 10, life: 0.3 });
 		this.destroyPuff(v);
 	}
 

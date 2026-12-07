@@ -7,7 +7,7 @@ import { attachOutfitWeapon } from "./dragonBlade";
 import type { WeaponShape } from "./dragonBlade";
 import { OUTFIT_HAND_RIGHT } from "./warlordRig";
 
-export type WeaponKind = "blade" | "spear";
+export type WeaponKind = "blade" | "spear" | "fan";
 /** "forearm": the visible hand stays on the forearm (blade pose); "rig": the hand rides the rig's own hand part (spear pose). */
 export type HandMode = "forearm" | "rig";
 
@@ -22,16 +22,25 @@ export interface WeaponDef {
 const WEAPONS: { [id: string]: WeaponDef } = {
 	dragon_blade: { id: "dragon_blade", kind: "blade", asset: "inferno_weapon", handMode: "forearm" },
 	thunder_spear: { id: "thunder_spear", kind: "spear", asset: "lightning_weapon", handMode: "rig" },
+	tiger_fan: { id: "tiger_fan", kind: "fan", asset: "gale_weapon", handMode: "rig" },
 };
 
 /** Default weapon per outfit: the ONE place to change a pairing. */
 const OUTFIT_WEAPON: { [outfit: string]: string } = {
 	inferno: "dragon_blade",
 	lightning: "thunder_spear",
+	gale: "tiger_fan",
 };
 
 /** Spear hold: blade along +Y (grip to tip), edge toward +X, grip at the shaft's origin. */
 const SPEAR_SHAPE: WeaponShape = {
+	gripOffset: Vector3.zero,
+	bladeDir: new Vector3(0, 1, 0),
+	edgeDir: new Vector3(1, 0, 0),
+};
+
+/** Feather fan hold: same grip frame as the spear (blade axis +Y, edge +X), grip at the origin. */
+const FAN_SHAPE: WeaponShape = {
 	gripOffset: Vector3.zero,
 	bladeDir: new Vector3(0, 1, 0),
 	edgeDir: new Vector3(1, 0, 0),
@@ -53,6 +62,9 @@ export function handModeFor(outfit: string, override?: string): HandMode {
 export function attachWarlordWeapon(gear: Instance, weapon: WeaponDef, cloneName: string): BasePart | undefined {
 	if (weapon.kind === "spear") {
 		return attachOutfitWeapon(gear, weapon.asset, OUTFIT_HAND_RIGHT, cloneName, new Vector3(0, 0.5, -1), new Vector3(1, 0, 0), SPEAR_SHAPE);
+	}
+	if (weapon.kind === "fan") {
+		return attachOutfitWeapon(gear, weapon.asset, OUTFIT_HAND_RIGHT, cloneName, new Vector3(0, 0.5, -1), new Vector3(1, 0, 0), FAN_SHAPE);
 	}
 	return attachOutfitWeapon(gear, weapon.asset, OUTFIT_HAND_RIGHT, cloneName);
 }

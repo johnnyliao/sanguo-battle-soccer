@@ -1,12 +1,8 @@
-/** Client side of the battle-outfit ownership gate: the same rule as the server's canWearOutfit (match.server.ts). */
-const RunService = game.GetService("RunService");
-const Players = game.GetService("Players");
-
 /**
- * True in Studio, or in a user-owned place when the local player is the place owner. Only decides which UI to show;
- * the server (SetOutfit remote) still makes the real decision.
+ * The fitting room (F8) is open to every player: it is a preview, so any outfit can be tried on there. Which outfit may be
+ * worn for battle is decided by the server (the SetOutfit remote takes owned outfits only; Studio takes all). previewUi.ts
+ * checks ownership only to decide whether to send the outfit.
  */
 export function canPickOutfit(): boolean {
-	if (RunService.IsStudio()) return true;
-	return game.CreatorType === Enum.CreatorType.User && Players.LocalPlayer.UserId === game.CreatorId;
+	return true;
 }

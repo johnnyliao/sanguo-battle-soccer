@@ -24,6 +24,8 @@
 - Roblox 版在 `roblox/`（roblox-ts 3.0 + Rojo）：`npm run build`（sync＋rbxtsc＋check-locals）、`npm run watch`、`npm run serve`（rojo serve，埠 34872），
   Studio **編輯模式**下 外掛程式 → Rojo → Connect（Play 中按會報 "Http requests can only be executed by game server"）。輸出視窗在「視窗」選單。
   out/、include/、node_modules/、src/shared/game/ 不進 git。
+  **一鍵啟動（2026-12-05）**：雙擊 dev-roblox.cmd（或跑 tools/dev-roblox.ps1），會檢查 34872 和 watch，沒在跑的才另開視窗。工人一律用它，**不要自己開／關 rojo serve**，也不要把編譯檔直接寫進 Studio。
+  **「改了沒效果」先查同步（2026-12-07）**：編譯通過不代表 Studio 已更新。依序查：(1) 34872 有沒有在聽（沒有就跑 dev-roblox.cmd）；(2) Studio 編輯模式 Rojo Connect；(3) 停止再重新 Play（Play 中不會換新程式）；(4) 用 script_grep 搜新程式的關鍵字。Play 中 script_grep 只看得到用戶端，查伺服器程式要在編輯模式。請使用者測試前先做完這幾項。
 - **共用規則（R0，2026-11-24 通過）**：src/sim、src/ai、src/data 是唯一來源，roblox/scripts/sync-game.mjs 複製到 roblox/src/shared/game/（增量寫入；整個刪會讓 rojo serve 當掉），
   roblox/overrides/ 同路徑檔覆蓋（目前 sim/num.ts、sim/hash.ts）。這三個資料夾的程式**不得直接用** Math、Infinity、JSON、陣列/字串 .length、null、throw new Error、
   Array.sort、Array.from、flatMap、Object.keys，一律走 src/sim/num.ts（PI、INF、abs、sqrt、floor、sign、sin、cos、atan2、min、max、round、len、fail、sortBy、imulU、f64hex…）。
