@@ -44,6 +44,13 @@ const SHAKE_AMP = 0.25;
 /** Seconds in hitstun after which the avatar switches from the hit flinch to the stun loop. */
 const STUN_AFTER = 0.45;
 const SIT_ANIM = "rbxassetid://2506281703";
+/** Attack clip recovery (s) after the strike: the clip is eased down so the whole punch reads ~0.36 s (tackle ~0.42 s). */
+export const PUNCH_RECOVER = 0.28;
+export const TACKLE_RECOVER = 0.32;
+/** Attack clip playback eases down once it passes this fraction of its length. */
+const ATTACK_SLOW_AT = 0.45;
+/** Hit stop (s): an attacker's swing freezes this long when a punch / tackle lands. */
+export const HITSTOP_SECONDS = 0.045;
 
 export interface AvatarView {
 	model: Model;
@@ -88,8 +95,16 @@ export interface AvatarView {
 	curHold: number;
 	curSpeedSet: boolean;
 	curHeld: boolean;
+	/** Attack clip: seconds of recovery after the strike (0 = not an attack clip). */
+	curRecover: number;
+	/** Attack clip: playback speed last applied to curTrack. */
+	curAppliedSpeed: number;
+	/** Attack clip: os.clock() time until which it stays frozen (hit stop). */
+	hitStopUntil: number;
 	/** Bumped by the renderer on every attack event so the attack clip restarts. */
 	attackSeq: number;
+	/** False for outfit spear lords: their attack clip keeps its original pace. */
+	attackSoft: boolean;
 	seenAttack: number;
 	specialPending: boolean;
 	sit: AnimationTrack | undefined;
@@ -368,7 +383,11 @@ export function makeAvatar(template: Model, parent: Instance, height: number, ch
 		curHold: 0,
 		curSpeedSet: false,
 		curHeld: false,
+		curRecover: 0,
+		curAppliedSpeed: 1,
+		hitStopUntil: 0,
 		attackSeq: 0,
+		attackSoft: true,
 		seenAttack: 0,
 		specialPending: false,
 		sit: undefined,
@@ -421,6 +440,8 @@ function startCur(v: AvatarView, key: string, id: string | undefined, looped: bo
 	v.curHold = hold;
 	v.curSpeedSet = false;
 	v.curHeld = false;
+	v.curRecover = 0;
+	v.curAppliedSpeed = 1;
 	v.curTrack = t;
 	if (t === undefined) return;
 	t.Looped = looped;
@@ -429,9 +450,23 @@ function startCur(v: AvatarView, key: string, id: string | undefined, looped: bo
 	t.AdjustSpeed(1);
 }
 
+/** Attack clip speed now: the strike runs at the normal attack pace, the recovery after ATTACK_SLOW_AT is eased down to curRecover. */
+function attackSpeed(v: AvatarView, t: AnimationTrack): number {
+	if (t.TimePosition < t.Length * ATTACK_SLOW_AT) return math.max(0.5, math.min(8, t.Length / v.curSecs));
+	return math.max(0.2, (t.Length * (1 - ATTACK_SLOW_AT)) / v.curRecover);
+}
+
 function tickCur(v: AvatarView): void {
 	const t = v.curTrack;
 	if (t === undefined || t.Length <= 0) return;
+	if (v.curKey === "attack" && v.curRecover > 0) {
+		const spd = os.clock() < v.hitStopUntil ? 0 : attackSpeed(v, t);
+		if (spd !== v.curAppliedSpeed) {
+			v.curAppliedSpeed = spd;
+			t.AdjustSpeed(spd);
+		}
+		return;
+	}
 	if (!v.curSpeedSet) {
 		v.curSpeedSet = true;
 		if (v.curSecs > 0) t.AdjustSpeed(math.max(0.5, math.min(8, t.Length / v.curSecs)));
@@ -492,7 +527,10 @@ function updateAction(v: AvatarView, act: string, now: number): void {
 		return;
 	}
 	if (want === "") stopCur(v);
-	else if (want === "attack") startCur(v, "attack", ca?.attack, false, act === "tackle" ? 0.21 : 0.15, 0, now);
+	else if (want === "attack") {
+		startCur(v, "attack", ca?.attack, false, act === "tackle" ? 0.21 : 0.15, 0, now);
+		if (v.attackSoft) v.curRecover = act === "tackle" ? TACKLE_RECOVER : PUNCH_RECOVER;
+	}
 	else if (want === "hit") startCur(v, "hit", SHARED_ANIMS.hit, false, 0.35, 0, now);
 	else if (want === "stun") startCur(v, "stun", SHARED_ANIMS.stun, true, 0, 0, now);
 	else if (want === "down") startCur(v, "down", SHARED_ANIMS.knockdown, false, 0.5, 0.94, now);
@@ -524,8 +562,18 @@ function setSit(v: AvatarView, on: boolean): void {
 }
 
 /** Restarts the attack clip on the next draw (call on every attack event). */
-export function triggerAttack(v: AvatarView): void {
+export function triggerAttack(v: AvatarView, soft = true): void {
+	v.attackSoft = soft;
 	v.attackSeq += 1;
+}
+
+/** Hit stop: freezes the attack clip for HITSTOP_SECONDS (its speed comes back on the draws after that). No-op for other clips. */
+export function hitStop(v: AvatarView): void {
+	const t = v.curTrack;
+	if (v.curKey !== "attack" || t === undefined) return;
+	v.hitStopUntil = os.clock() + HITSTOP_SECONDS;
+	v.curAppliedSpeed = 0;
+	t.AdjustSpeed(0);
 }
 
 /** Plays the character's special clip once on the next draw (when the sim action is not a reaction). */

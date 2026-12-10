@@ -65,11 +65,16 @@ export function higher(v: Vector3, h: number): Vector3 {
 	return v.add(new Vector3(0, h, 0));
 }
 
-/** Plays a flipbook sheet by key (no-op when the sheet is not uploaded). */
+/**
+ * Plays a flipbook sheet by key (no-op when the sheet is not uploaded). The centre is raised so the
+ * bottom edge stays above the ground: size is capped at 7 studs here and the flipbook grows it by up to ×1.3.
+ */
 export function sheet(key: string, pos: Vector3, size: number, dur: number, color?: Color3): boolean {
 	const s = FX[key];
 	if (s === undefined || FX_BAD.has(s.id)) return false;
-	fx.flipbook(s, new CFrame(pos), math.min(size, 7), dur, { color, soft: true });
+	const shown = math.min(size, 7) * 1.3;
+	const at = new Vector3(pos.X, math.max(pos.Y, shown * 0.5 + 0.2), pos.Z);
+	fx.flipbook(s, new CFrame(at), math.min(size, 7), dur, { color, soft: true });
 	return true;
 }
 

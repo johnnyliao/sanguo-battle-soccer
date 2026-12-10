@@ -34,6 +34,7 @@ export function initMatchWeapon(model: Model, charId: string, root: BasePart, lo
 		const tipSign = gripComp > 0 ? -1 : 1;
 		const t = fx.makeTrail(part, axis.mul(tipSign * half * 0.7), axis.mul(tipSign * half), color);
 		t.Lifetime = 0.18;
+		t.WidthScale = new NumberSequence(1, 0);
 		t.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0.35), new NumberSequenceKeypoint(1, 1)]);
 		trails.push(t);
 	}
@@ -45,6 +46,6 @@ export function setMatchTrails(trails: Trail[], on: boolean): void {
 }
 
 /** Starts the scripted weapon swing (no-op for sword / fan classes); `len` in seconds. */
-export function swingMatchWeapon(model: Model, len: number): void {
-	startWeaponAttack(model, len);
+export function swingMatchWeapon(model: Model, len: number, recover?: number): void {
+	startWeaponAttack(model, len, recover);
 }

@@ -23,13 +23,31 @@ interface TigerView {
 	scale: number;
 }
 
+/**
+ * The four CornerWedgeParts of an ice spike, one per quadrant (sx, sz) around the spike's ground point, with the yaw that turns each
+ * piece. Derivation: a CornerWedge's tall corner is assumed to be local (+X, +Y, -Z) (the default; not checked in Studio).
+ * Piece centre = ground + (sx × 0.25, h/2, sz × 0.25), so its tall corner sits at ground + (0, h, 0), the apex over the middle.
+ * From the centre that corner points to world (-sx, +Y, -sz). Angles(0, θ, 0) maps local (+X, -Z) to
+ * (cosθ - sinθ, 0, -(sinθ + cosθ)); that equals (-sx, -sz) up to scale at θ = π/2 for (+,+), π for (+,-), 0 for (-,+), -π/2 for (-,-).
+ */
+const ICE_QUADS = [
+	{ sx: 1, sz: 1, yaw: math.pi / 2 },
+	{ sx: 1, sz: -1, yaw: math.pi },
+	{ sx: -1, sz: 1, yaw: 0 },
+	{ sx: -1, sz: -1, yaw: -math.pi / 2 },
+];
+const ICE_SPIKES = 7;
+
 interface IceView extends ZView {
 	centre: Vector3;
 	r: number;
 	team: number;
 	disc: Part;
 	ring: RingSet;
-	spikes: Part[];
+	/** ICE_SPIKES × 4 pieces; piece k belongs to spike floor(k / 4), quadrant k % 4. */
+	spikes: BasePart[];
+	/** Ground point of each spike. */
+	spikeBase: Vector3[];
 	spikeH: number[];
 	rain: Part;
 	t: number;
@@ -76,23 +94,49 @@ export class WeiFx implements SpecialModule {
 
 	// ---------------------------------------------------------------- Zhang Liao
 
-	/** War cry: a purple ghost wave spreads from him; the feared get an alarm mark and chains while they stand frozen. */
+	/** War cry: a purple range ring spreads from him; the feared get a "!" mark and purple chain bands while they stand frozen. */
 	private fear(e: SimEventLite): void {
 		const idx = en(e, "playerIdx");
 		const c = this.c;
 		const me = c.foot(idx);
-		sheet("zhangliao.ghost", higher(me, 5), 9, 1.2, PURPLE);
-		fx.ring(higher(me, 0.4), 2, 40, 0.9, PURPLE, 1.6, 0.6);
-		fx.ring(higher(me, 0.5), 1, 32, 1.1, RED, 1.2, 0.5);
+		// Range ring: fear reaches 200px = 40 studs. Expands in 0.3 s, holds at full size 0.6 s, then fades.
+		fx.ring(higher(me, 0.4), 2, 40, 0.3, PURPLE, 1.6, 0.6, 0.6);
 		fx.burst(higher(me, 4), PURPLE, 28, { size: 2.6, speed: 30 });
 		shakeNear(c, me, 0.8, 0.6);
 		for (const v of ea(e, "victimIdxs")) {
-			const head = higher(c.foot(v), 10.5);
-			fx.label(head, "!", RED, 4, 2);
-			sheet("zhangliao.alarm", higher(c.foot(v), 6), 7, 0.9, RED);
-			sheet("zhangliao.chains", c.chest(v), 9, 1.4, WHITE);
+			this.fearMark(v);
 			this.chains(v);
 		}
+	}
+
+	/** The red "!" over a feared player: a billboard that follows his foot every frame and is removed when the fear action ends. */
+	private fearMark(idx: number): void {
+		const c = this.c;
+		const host = fx.anchorPart(higher(c.foot(idx), 13));
+		const bb = new Instance("BillboardGui");
+		bb.Size = UDim2.fromScale(8, 4);
+		bb.AlwaysOnTop = true;
+		bb.Parent = host;
+		const mark = new Instance("TextLabel");
+		mark.BackgroundTransparency = 1;
+		mark.Size = UDim2.fromScale(1, 1);
+		mark.Text = "!";
+		mark.Font = Enum.Font.GothamBlack;
+		mark.TextScaled = true;
+		mark.TextColor3 = RED;
+		mark.TextStrokeTransparency = 0;
+		mark.TextStrokeColor3 = Color3.fromRGB(0, 0, 0);
+		mark.Parent = bb;
+		spawnLoop(
+			3.4,
+			(t) => {
+				host.CFrame = new CFrame(higher(c.foot(idx), 13));
+				return c.actOf(idx) === "fear" || t < 0.4;
+			},
+			() => {
+				host.Destroy();
+			},
+		);
 	}
 
 	/** Purple bands wrapped around a feared player for as long as he stays in the fear action. */
@@ -120,7 +164,7 @@ export class WeiFx implements SpecialModule {
 
 	private leapStart(e: SimEventLite): void {
 		const me = this.c.foot(en(e, "playerIdx"));
-		fx.dust(higher(me, 0.5), 8, 5);
+		fx.dust(higher(me, 2.2), 6, 3);
 		fx.ring(higher(me, 0.4), 1, 6, 0.35, PURPLE, 1, 0.5);
 		fx.burst(higher(me, 4), PURPLE, 14, { size: 1.8, speed: 16 });
 		sheet("simayi.smoke", higher(me, 3), 9, 0.7, WHITE);
@@ -178,7 +222,7 @@ export class WeiFx implements SpecialModule {
 		this.tigers.set(idx, { idx, prop, born: now, killAt: now + 9, pulse: 0, baseScale: prop.model.GetScale(), scale: 1 });
 		const me = c.foot(idx);
 		fx.ring(higher(me, 0.4), 2, 12, 0.6, ORANGE, 1.4, 0.6);
-		fx.dust(higher(me, 0.5), 12, 6);
+		fx.dust(higher(me, 2.2), 6, 3);
 		sheet("xuchu.fireRing", higher(me, 2), 9, 0.9, WHITE);
 		shakeNear(c, me, 0.6, 0.6);
 	}
@@ -188,7 +232,6 @@ export class WeiFx implements SpecialModule {
 		const p = W(en(e, "x"), en(e, "y"), 3);
 		const t = this.tigers.get(idx);
 		if (t !== undefined) t.pulse = 0.35;
-		sheet("xuchu.maw", higher(p, 2), 9, 0.9, WHITE);
 		fx.burst(p, ORANGE, 18, { size: 2.2, speed: 22 });
 		fx.dust(higher(p, -2), 6, 5);
 		shakeNear(this.c, p, 0.5, 0.3);
@@ -203,7 +246,6 @@ export class WeiFx implements SpecialModule {
 			t.pulse = 0.4;
 			t.killAt = os.clock() + 1.2;
 		}
-		sheet("xuchu.roar", mouth, 9, 0.9, WHITE);
 		fx.fireBurst(mouth, 14, 3.2);
 		shakeNear(c, mouth, 0.7, 0.4);
 	}
@@ -219,7 +261,6 @@ export class WeiFx implements SpecialModule {
 		}
 		fx.ring(higher(me, 0.5), 2, 18, 0.6, ORANGE, 1.6, 0.8);
 		fx.ring(higher(me, 1), 1, 12, 0.5, Color3.fromRGB(255, 230, 90), 1, 0.6);
-		sheet("xuchu.roar", higher(me, 7).add(c.facing(idx).mul(5)), 9, 1, WHITE);
 		for (const v of ea(e, "victimIdxs")) {
 			sheet("xuchu.fireRing", higher(c.foot(v), 2), 9, 1, WHITE);
 			fx.fireBurst(higher(c.foot(v), 1), 8, 3);
@@ -247,7 +288,6 @@ export class WeiFx implements SpecialModule {
 		const idx = en(e, "playerIdx");
 		const dir = new Vector3(en(e, "dirX"), 0, en(e, "dirY"));
 		const fwd = dir.Magnitude > 0.01 ? dir.Unit : this.c.facing(idx);
-		sheet("caocao.slash", higher(this.c.foot(idx), 4.5).add(fwd.mul(3)), 7, 0.3, BLUE);
 	}
 
 	private slashWave(e: SimEventLite): void {
@@ -262,8 +302,6 @@ export class WeiFx implements SpecialModule {
 		if (old !== undefined) old.destroy();
 		this.waves.set(id, new BladeWave(pos, dir, col));
 		groundStreak(foot, dir, col);
-		fx.dust(higher(foot, 0.5), 5, 3);
-		sheet("caocao.bladeWave", pos, 8, 0.4, WHITE);
 	}
 
 	private slashWaveEnd(e: SimEventLite): void {
@@ -274,7 +312,7 @@ export class WeiFx implements SpecialModule {
 		if (hit >= 0) {
 			const chest = this.c.chest(hit);
 			const col = w?.color ?? BLUE;
-			impactFx(chest, BLUE, 0.9, "caocao.sparks");
+			impactFx(chest, BLUE, 0.9);
 			crossFlash(chest, col);
 			fx.burst(chest, col, 10, { size: 1.2, speed: 22 });
 			if (w !== undefined) {
@@ -290,8 +328,7 @@ export class WeiFx implements SpecialModule {
 
 	private slashHeal(e: SimEventLite): void {
 		const p = this.c.chest(en(e, "playerIdx"));
-		fx.burst(p, Color3.fromRGB(110, 255, 140), 14, { size: 1.8, speed: 10, gravity: -8 });
-		sheet("caocao.heal", p, 7, 0.8, WHITE);
+		fx.burst(p, Color3.fromRGB(110, 255, 140), 6, { size: 1.8, speed: 10, gravity: -8 });
 	}
 
 	// ---------------------------------------------------------------- Zhen Ji
@@ -300,7 +337,7 @@ export class WeiFx implements SpecialModule {
 		const idx = en(e, "playerIdx");
 		const centre = W(en(e, "x"), en(e, "y"));
 		const r = en(e, "radius") * STUDS_PER_PX;
-		fx.ring(higher(centre, 0.4), 3, r, 0.7, WHITE, 1.4, 0.5);
+		fx.ring(higher(centre, 0.4), 3, r, 0.7, WHITE, 0.8, 0.5);
 		fx.burst(higher(this.c.foot(idx), 5), ICE, 20, { size: 2, speed: 20 });
 		sheet("zhenji.snow", higher(centre, 6), 9, 1.6, WHITE);
 		sheet("zhenji.rain", higher(centre, 10), 9, 1.6, ICE);
@@ -329,20 +366,37 @@ export class WeiFx implements SpecialModule {
 		const r = z.r * STUDS_PER_PX;
 		const disc = discPart(higher(centre, 0.12), r, ICE, 0.75);
 		const ring = new RingSet(32, 1, 0.4, ICE);
-		const spikes: Part[] = [];
+		const spikes: BasePart[] = [];
 		const spikeH: number[] = [];
-		for (let i = 0; i < 10; i++) {
-			const ang = math.random() * 2 * math.pi;
+		const spikeBase: Vector3[] = [];
+		// Each spike is a four-sided pyramid (base about 1 × 1) built from ICE_QUADS' four CornerWedgeParts, all placed
+		// and sized in the per-frame update. Ground points are spread evenly around the field with a little jitter.
+		for (let i = 0; i < ICE_SPIKES; i++) {
+			const ang = (i / ICE_SPIKES) * 2 * math.pi + (math.random() - 0.5) * 0.3;
 			const rad = r * (0.25 + math.random() * 0.7);
-			const h = 2.5 + math.random() * 3.5;
-			const p = fx.block(new CFrame(centre.add(new Vector3(math.cos(ang) * rad, h / 2, math.sin(ang) * rad))), new Vector3(0.9, 0.1, 0.9), i % 3 === 0 ? WHITE : ICE, 0.15);
-			spikes.push(p);
+			const h = 5 + math.random() * 3;
+			const colour = ICE;
+			spikeBase.push(centre.add(new Vector3(math.cos(ang) * rad, 0, math.sin(ang) * rad)));
 			spikeH.push(h);
+			for (const q of ICE_QUADS) {
+				const piece = new Instance("CornerWedgePart");
+				piece.Anchored = true;
+				piece.CanCollide = false;
+				piece.CanQuery = false;
+				piece.CanTouch = false;
+				piece.CastShadow = false;
+				piece.Material = Enum.Material.SmoothPlastic;
+				piece.Color = colour;
+				piece.Transparency = 0.15;
+				piece.Size = new Vector3(0.5, h, 0.5);
+				piece.Parent = fx.getParent();
+				spikes.push(piece);
+			}
 		}
 		const rain = emitterHost(higher(centre, 22), new Vector3(r * 2, 0.2, r * 2), ICE, 40, 0.9, 0.8, 28, 0, 0);
 		const em = rain.FindFirstChildOfClass("ParticleEmitter");
 		if (em !== undefined) em.EmissionDirection = Enum.NormalId.Bottom;
-		return { x: z.x, y: z.y, seen: true, centre, r, team: z.team, disc, ring, spikes, spikeH, rain, t: 0 };
+		return { x: z.x, y: z.y, seen: true, centre, r, team: z.team, disc, ring, spikes, spikeBase, spikeH, rain, t: 0 };
 	}
 
 	// ---------------------------------------------------------------- per frame
@@ -415,11 +469,15 @@ export class WeiFx implements SpecialModule {
 				const g = math.min(1, v.t / 0.5);
 				setDisc(v.disc, higher(v.centre, 0.12), v.r * (0.3 + 0.7 * g), 0.75 + 0.1 * math.sin(v.t * 6));
 				v.ring.set(higher(v.centre, 0.2), v.r * (0.3 + 0.7 * g), 0.15);
-				for (let i = 0; i < v.spikes.size(); i++) {
-					const h = v.spikeH[i] * math.min(1, math.max(0, (v.t - i * 0.04) / 0.4));
-					const p = v.spikes[i];
-					p.Size = new Vector3(0.9, math.max(0.1, h), 0.9);
-					p.CFrame = new CFrame(p.Position.X, h / 2, p.Position.Z);
+				// Four pieces per spike (spikes[4i .. 4i+3]); all grow to the spike height. Each keeps its quadrant placement (see ICE_QUADS).
+				for (let k = 0; k < v.spikes.size(); k++) {
+					const i = math.floor(k / 4);
+					const q = ICE_QUADS[k % 4];
+					const h = math.max(0.1, v.spikeH[i] * math.min(1, math.max(0, (v.t - i * 0.04) / 0.4)));
+					const at = v.spikeBase[i].add(new Vector3(q.sx * 0.25, h / 2, q.sz * 0.25));
+					const p = v.spikes[k];
+					p.Size = new Vector3(0.5, h, 0.5);
+					p.CFrame = new CFrame(at).mul(CFrame.Angles(0, q.yaw, 0));
 				}
 			},
 			(v) => {

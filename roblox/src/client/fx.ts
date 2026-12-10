@@ -250,9 +250,12 @@ export function burst(pos: Vector3, color: Color3, count: number, o?: BurstOpts)
 	const speed = o?.speed ?? 30;
 	e.Texture = o?.texture ?? SPARKLE_TEXTURE;
 	e.Color = new ColorSequence(color);
-	e.LightEmission = 1;
+	// Smoke is see-through and unlit, so it never whites out the players behind it.
+	const smoke = o?.texture === SMOKE_TEXTURE;
+	e.LightEmission = smoke ? 0.2 : 1;
+	e.ZOffset = 3; // drawn in front of the ground, so low particles are not cut off flat
 	e.Size = new NumberSequence([new NumberSequenceKeypoint(0, size), new NumberSequenceKeypoint(1, 0)]);
-	e.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0), new NumberSequenceKeypoint(0.7, 0.2), new NumberSequenceKeypoint(1, 1)]);
+	e.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, smoke ? 0.5 : 0), new NumberSequenceKeypoint(0.7, smoke ? 0.6 : 0.2), new NumberSequenceKeypoint(1, 1)]);
 	e.Lifetime = new NumberRange(life * 0.6, life);
 	e.Speed = new NumberRange(math.min(speed * 0.4, speed), math.max(speed * 0.4, speed));
 	e.SpreadAngle = new Vector2(o?.spread ?? 180, o?.spread ?? 180);
@@ -448,6 +451,7 @@ export function flipbook(sheet: FxSheet, cf: CFrame, sizeIn: number, dur: number
 	e.FlipbookLayout = sheet.grid >= 4 ? Enum.ParticleFlipbookLayout.Grid4x4 : Enum.ParticleFlipbookLayout.Grid2x2;
 	e.FlipbookMode = Enum.ParticleFlipbookMode.OneShot;
 	e.LightEmission = 1;
+	e.ZOffset = 3; // drawn in front of the ground, so low particles are not cut off flat
 	e.Color = new ColorSequence(o?.color ?? Color3.fromRGB(255, 255, 255));
 	e.Size = new NumberSequence([new NumberSequenceKeypoint(0, size * 0.7), new NumberSequenceKeypoint(1, size * (o?.grow ?? 1.3))]);
 	const t0 = o?.soft === true ? 0.45 : 0;

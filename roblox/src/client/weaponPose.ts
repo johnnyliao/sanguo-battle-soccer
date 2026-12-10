@@ -44,6 +44,10 @@ interface Ctl {
 	hands: Map<Piece, Attachment>;
 	conn: RBXScriptConnection | undefined;
 	len: number;
+	/** Seconds of recovery after the impact (0 = the whole swing runs at the clip pace, as before). */
+	recover: number;
+	/** os.clock() time until which the swing is frozen (hit stop). */
+	pauseUntil: number;
 	elapsed: number;
 	attacking: boolean;
 	/** Forced forward-level pose (spear lunge in the special). */
@@ -151,6 +155,21 @@ function poseFor(cls: WClass, t: number, side: number, span: number, F: Vector3,
 	return { d, n: S, off: new Vector3(0, 0, 0) };
 }
 
+/** Elapsed time (s) at which the attack pose is finished: the clip length, or impact + recovery when a recovery is set. */
+function attackEnd(c: Ctl): number {
+	return c.recover > 0 ? c.len * IMPACT[c.cls] + c.recover : c.len;
+}
+
+/** Attack phase (0..1). Up to the impact it runs at the clip pace; after it the recovery eases out over `recover` seconds. */
+function attackPhase(c: Ctl): number {
+	if (c.recover <= 0) return clamp01(c.elapsed / c.len);
+	const imp = IMPACT[c.cls];
+	const hit = c.len * imp;
+	if (c.elapsed <= hit) return clamp01(c.elapsed / c.len);
+	const u = clamp01((c.elapsed - hit) / c.recover);
+	return imp + (1 - imp) * (1 - (1 - u) * (1 - u));
+}
+
 function step(model: Model, c: Ctl, dt: number): void {
 	if (model.Parent === undefined) {
 		if (c.conn !== undefined) c.conn.Disconnect();
@@ -159,9 +178,9 @@ function step(model: Model, c: Ctl, dt: number): void {
 	}
 	let t = 0;
 	if (c.attacking) {
-		c.elapsed += dt * fx.getTimeScale();
-		t = clamp01(c.elapsed / c.len);
-		if (c.elapsed >= c.len + 0.2) c.attacking = false;
+		if (os.clock() >= c.pauseUntil) c.elapsed += dt * fx.getTimeScale();
+		t = attackPhase(c);
+		if (c.elapsed >= attackEnd(c) + 0.2) c.attacking = false;
 	}
 	const look = c.root.CFrame.LookVector;
 	const flat = new Vector3(look.X, 0, look.Z);
@@ -192,7 +211,7 @@ export function initWeaponPose(model: Model, charId: string, root: BasePart): vo
 	if (cls === undefined) return;
 	const weapon = model.FindFirstChild("Weapon");
 	if (weapon === undefined) return;
-	const c: Ctl = { cls, root, pieces: [], hands: new Map<Piece, Attachment>(), conn: undefined, len: 1, elapsed: 0, attacking: false, hold: false, alt: charId === "sunce" };
+	const c: Ctl = { cls, root, pieces: [], hands: new Map<Piece, Attachment>(), conn: undefined, len: 1, recover: 0, pauseUntil: 0, elapsed: 0, attacking: false, hold: false, alt: charId === "sunce" };
 	const k = WSCALE[charId];
 	if (k !== undefined) {
 		const all: Instance[] = [weapon];
@@ -257,13 +276,21 @@ export function weaponClassOf(charId: string): string | undefined {
 	return CLASS_OF[charId];
 }
 
-/** Starts the scripted attack; `len` is the attack clip length in clip seconds. */
-export function startWeaponAttack(model: Model, len: number): void {
+/** Starts the scripted attack; `len` is the attack clip length in clip seconds. `recover` (s) optionally eases the swing out after the impact. */
+export function startWeaponAttack(model: Model, len: number, recover?: number): void {
 	const c = ctls.get(model);
 	if (c === undefined) return;
 	c.len = len;
+	c.recover = recover ?? 0;
 	c.elapsed = 0;
 	c.attacking = true;
+}
+
+/** Hit stop: freezes the scripted swing for `sec` seconds of wall time (the swing does not advance meanwhile). */
+export function pauseWeaponPose(model: Model, sec: number): void {
+	const c = ctls.get(model);
+	if (c === undefined || !c.attacking) return;
+	c.pauseUntil = os.clock() + sec;
 }
 
 /** Forces the weapon level and pointing forward (true) or back to the normal pose (false). */

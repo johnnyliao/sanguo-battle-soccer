@@ -3,6 +3,7 @@ import { STUDS_PER_PX, type SimEventLite, type SnapZone } from "shared/net";
 import * as fx from "./fx";
 import { Handler, MatchCtx, Mount, RingSet, SpecialModule, W, WHITE, ZView, discPart, ea, emitterHost, en, expOut, higher, impactFx, setDisc, shakeNear, sheet, spawnLoop, syncZones } from "./matchUtil";
 import { Prop, makeProp, placeProp } from "./props";
+import { ARROWSHIP_TICKS, ARROWSHIP_VOLLEY_HALF_W, ARROWSHIP_VOLLEY_LEN, TICK_HZ } from "shared/game/sim/constants";
 
 const WATER = Color3.fromRGB(70, 210, 255);
 const PINK = Color3.fromRGB(255, 140, 200);
@@ -25,7 +26,6 @@ interface GustView extends ZView {
 	r: number;
 	disc: Part;
 	ring: RingSet;
-	petals: Part[];
 	t: number;
 }
 
@@ -35,8 +35,121 @@ interface PortalView extends ZView {
 	team: number;
 	disc: Part;
 	ring: RingSet;
-	runes: Part[];
 	t: number;
+}
+
+const FUNNEL_H = 10;
+const FUNNEL_R0 = 1;
+const FUNNEL_R1 = 6;
+const FUNNEL_STRANDS = 2;
+const FUNNEL_SEGS = 24;
+const FUNNEL_PETALS = 8;
+const WIND_STREAKS = 22;
+/** Sun Quan's volley fires this long after the ship appears: 0.25 s before the sim's volley tick, so the arrows land on it. */
+const SHIP_FIRE_AT = ARROWSHIP_TICKS / TICK_HZ - 0.25;
+const VOLLEY_ARROWS = 14;
+
+/** Point k (0..FUNNEL_SEGS) of funnel strand s at time t; the funnel widens and rises with k and grows in with `grow`. */
+function strandPoint(base: Vector3, s: number, k: number, t: number, grow: number): Vector3 {
+	const frac = k / FUNNEL_SEGS;
+	const ang = t * 9 + (s * 2 * math.pi) / FUNNEL_STRANDS + frac * 3 * math.pi;
+	const r = (FUNNEL_R0 + (FUNNEL_R1 - FUNNEL_R0) * frac) * grow;
+	return base.add(new Vector3(math.cos(ang) * r, FUNNEL_H * frac * grow, math.sin(ang) * r));
+}
+
+/**
+ * Xiao Qiao's gust: a light funnel (base radius 1, top radius 4, height 10) of two spiral strands, one colour each, and small
+ * petals rising inside it. A strand is FUNNEL_SEGS bars; bar k runs from point k to point k+1. CFrame.lookAt(midpoint, next point)
+ * puts the bar's long Z axis along that segment and Size.Z is the segment length × 1.1, so consecutive bars join.
+ * All parts are made once; each frame only CFrame and Size change.
+ */
+function gustFunnel(centre: Vector3, dur: number): void {
+	const base = higher(centre, 0.3);
+	const strands: Part[] = [];
+	for (let s = 0; s < FUNNEL_STRANDS; s++) {
+		for (let i = 0; i < FUNNEL_SEGS; i++) {
+			strands.push(fx.block(new CFrame(base), new Vector3(0.4, 0.25, 1), s === 0 ? PINK : WHITE, 0.4));
+		}
+	}
+	const petals: Part[] = [];
+	for (let j = 0; j < FUNNEL_PETALS; j++) {
+		petals.push(fx.block(new CFrame(base), new Vector3(0.45, 0.06, 0.3), PINK, 0.2));
+	}
+	spawnLoop(
+		dur,
+		(t) => {
+			const grow = math.max(0, math.min(1, math.min(t / 0.2, (dur - t) / 0.4)));
+			for (let s = 0; s < FUNNEL_STRANDS; s++) {
+				let prev = strandPoint(base, s, 0, t, grow);
+				for (let i = 0; i < FUNNEL_SEGS; i++) {
+					const after = strandPoint(base, s, i + 1, t, grow);
+					const d = after.sub(prev);
+					const mid = prev.Lerp(after, 0.5);
+					const bar = strands[s * FUNNEL_SEGS + i];
+					bar.CFrame = CFrame.lookAt(mid, mid.add(d.Magnitude > 0.001 ? d.Unit : new Vector3(0, 0, 1)));
+					bar.Size = new Vector3(0.4, 0.25, math.max(0.05, d.Magnitude * 1.1));
+					prev = after;
+				}
+			}
+			for (let j = 0; j < FUNNEL_PETALS; j++) {
+				const fr = t * 0.5 + j / FUNNEL_PETALS;
+				const frac = fr - math.floor(fr);
+				const ang = t * 5 + j * 2.4;
+				const r = (FUNNEL_R0 + (FUNNEL_R1 - FUNNEL_R0) * frac) * 1.1 * grow;
+				const p = base.add(new Vector3(math.cos(ang) * r, FUNNEL_H * frac * grow, math.sin(ang) * r));
+				petals[j].CFrame = new CFrame(p).mul(CFrame.Angles(ang, ang * 0.7, 0));
+			}
+			return true;
+		},
+		() => {
+			for (const p of strands) p.Destroy();
+			for (const p of petals) p.Destroy();
+		},
+	);
+}
+
+/** A thin light column that fades out over `dur` (two parts made once; only transparency changes). */
+function lightBeam(pos: Vector3, radius: number, height: number, dur: number, color: Color3): void {
+	const cf = new CFrame(higher(pos, height / 2)).mul(CFrame.Angles(0, 0, math.pi / 2));
+	const outer = fx.glow(Enum.PartType.Cylinder, cf, new Vector3(height, radius * 2, radius * 2), color, 0.6);
+	const core = fx.glow(Enum.PartType.Cylinder, cf, new Vector3(height, radius, radius), WHITE, 0.6);
+	spawnLoop(
+		dur,
+		(t) => {
+			const tr = 0.6 + 0.4 * math.min(1, t / dur);
+			outer.Transparency = tr;
+			core.Transparency = tr;
+			return true;
+		},
+		() => {
+			outer.Destroy();
+			core.Destroy();
+		},
+	);
+}
+
+/** Zhou Yu's gale: long thin streaks orbiting the field along the tangent. Made once, moved each frame. */
+function windStreaks(centre: Vector3, r: number, dur: number): void {
+	const streaks: Part[] = [];
+	for (let i = 0; i < WIND_STREAKS; i++) {
+		streaks.push(fx.block(new CFrame(centre), new Vector3(0.25, 0.25, 3), i % 2 === 0 ? WIND : GREEN, 0.5));
+	}
+	spawnLoop(
+		dur,
+		(t) => {
+			const grow = math.max(0, math.min(1, math.min(t / 0.2, (dur - t) / 0.3)));
+			for (let i = 0; i < WIND_STREAKS; i++) {
+				const ang = t * 6 + (i / WIND_STREAKS) * 2 * math.pi;
+				const rad = r * (0.3 + 0.65 * (((i * 7) % 5) / 4)) * grow;
+				const pos = centre.add(new Vector3(math.cos(ang) * rad, 0.8 + (i % 4) * 1.6, math.sin(ang) * rad));
+				streaks[i].CFrame = CFrame.lookAt(pos, pos.add(new Vector3(-math.sin(ang), 0, math.cos(ang))));
+			}
+			return true;
+		},
+		() => {
+			for (const s of streaks) s.Destroy();
+		},
+	);
 }
 
 interface WindView extends ZView {
@@ -53,9 +166,16 @@ interface ShipView extends ZView {
 	prop: Prop;
 	base: Vector3;
 	dir: number;
+	team: number;
 	heading: Vector3;
 	rise: number;
 	arrows: Prop[];
+	/** Seconds since the ship appeared (client clock). */
+	age: number;
+	/** True once this client has fired the volley's arrows. */
+	fired: boolean;
+	/** How far the hull has drifted toward the field while it swings bow-first (dir × 8 studs at the end). */
+	drift: Vector3;
 }
 
 export class WuFx implements SpecialModule {
@@ -156,9 +276,7 @@ export class WuFx implements SpecialModule {
 
 	private gustBlow(e: SimEventLite): void {
 		const centre = W(en(e, "x"), en(e, "y"));
-		fx.spiral(() => centre, 10, 18, PINK, 1.8, 56, 1.3, true, WHITE);
-		sheet("xiaoqiao.gust", higher(centre, 6), 9, 1.2, PINK);
-		sheet("xiaoqiao.petals", higher(centre, 9), 9, 1.4, PINK);
+		gustFunnel(centre, 1.3);
 		fx.ring(higher(centre, 0.5), 2, 18, 0.6, PINK, 1.4, 0.6);
 		fx.burst(higher(centre, 2), PINK, 26, { size: 2, speed: 26, life: 1 });
 		shakeNear(this.c, centre, 0.8, 0.6);
@@ -170,13 +288,9 @@ export class WuFx implements SpecialModule {
 	private makeGust(z: SnapZone): GustView {
 		const centre = W(z.x, z.y);
 		const r = z.r * STUDS_PER_PX;
-		const disc = discPart(higher(centre, 0.12), r, PINK, 0.8);
-		const ring = new RingSet(28, 1, 0.4, PINK);
-		const petals: Part[] = [];
-		for (let i = 0; i < 12; i++) {
-			petals.push(fx.block(new CFrame(centre), new Vector3(1.4, 0.15, 1), i % 2 === 0 ? PINK : WHITE));
-		}
-		return { x: z.x, y: z.y, seen: true, centre, r, disc, ring, petals, t: 0 };
+		const disc = discPart(higher(centre, 0.12), r, PINK, 0.9);
+		const ring = new RingSet(28, 0.6, 0.4, PINK);
+		return { x: z.x, y: z.y, seen: true, centre, r, disc, ring, t: 0 };
 	}
 
 	// ---------------------------------------------------------------- Da Qiao
@@ -201,12 +315,12 @@ export class WuFx implements SpecialModule {
 		const idx = en(e, "playerIdx");
 		const to = W(en(e, "x"), en(e, "y"));
 		const from = this.c.foot(idx);
-		fx.pillar(to, 1.0, 36, 0.6, MAGENTA, true);
+		lightBeam(to, 0.5, 16, 0.5, MAGENTA);
 		fx.burst(higher(to, 2), CYAN, 14, { size: 1.8, speed: 16 });
 		const dx = from.X - to.X;
 		const dz = from.Z - to.Z;
 		if (dx * dx + dz * dz > 64) {
-			fx.pillar(from, 1.0, 36, 0.5, CYAN, true);
+			lightBeam(from, 0.5, 16, 0.5, CYAN);
 			fx.burst(higher(from, 2), MAGENTA, 12, { size: 1.6, speed: 14 });
 		}
 	}
@@ -214,13 +328,9 @@ export class WuFx implements SpecialModule {
 	private makePortal(z: SnapZone): PortalView {
 		const centre = W(z.x, z.y);
 		const r = z.r * STUDS_PER_PX;
-		const disc = discPart(higher(centre, 0.12), r, MAGENTA, 0.8);
+		const disc = discPart(higher(centre, 0.12), r, MAGENTA, 0.9);
 		const ring = new RingSet(32, 1.2, 0.4, MAGENTA);
-		const runes: Part[] = [];
-		for (let i = 0; i < 24; i++) {
-			runes.push(fx.block(new CFrame(centre), new Vector3(1.4, 0.3, 1.4), math.floor(i / 8) === 1 ? CYAN : MAGENTA));
-		}
-		return { x: z.x, y: z.y, seen: true, centre, r, team: z.team, disc, ring, runes, t: 0 };
+		return { x: z.x, y: z.y, seen: true, centre, r, team: z.team, disc, ring, t: 0 };
 	}
 
 	// ---------------------------------------------------------------- Zhou Yu
@@ -228,28 +338,23 @@ export class WuFx implements SpecialModule {
 	private eastwindStart(e: SimEventLite): void {
 		const centre = W(en(e, "x"), en(e, "y"));
 		const r = en(e, "radius") * STUDS_PER_PX;
-		fx.ring(higher(centre, 0.5), 3, r * 1.15, 0.5, WIND, 1.6, 0.6);
-		fx.ring(higher(centre, 0.6), 2, r, 0.7, GREEN, 1.2, 0.5);
-		fx.spiral(() => centre, 9, 14, GREEN, 1.2, 44, 1.2, true, WIND);
-		sheet("zhouyu.active", higher(centre, 1), 9, 1.2, WHITE);
-		sheet("zhouyu.burst", higher(centre, 3), 9, 0.7, WHITE);
-		sheet("zhouyu.tornado", higher(centre, 6), 9, 1.2, WHITE);
+		windStreaks(centre, r, 1.2);
 		shakeNear(this.c, centre, 0.8, 0.6);
 		for (const v of ea(e, "victimIdxs")) {
 			const p = this.c.chest(v);
-			impactFx(p, GREEN, 0.9, "zhouyu.slash");
-			fx.dust(new Vector3(p.X, 0.5, p.Z), 6, 5);
+			impactFx(p, GREEN, 0.9);
+			fx.dust(new Vector3(p.X, 2.2, p.Z), 6, 3);
 		}
 	}
 
 	private makeWind(z: SnapZone): WindView {
 		const centre = W(z.x, z.y);
 		const r = z.r * STUDS_PER_PX;
-		const disc = discPart(higher(centre, 0.12), r, GREEN, 0.82);
+		const disc = discPart(higher(centre, 0.12), r, GREEN, 0.9);
 		const ring = new RingSet(32, 1.2, 0.4, WIND);
 		const lines: Part[] = [];
-		for (let i = 0; i < 14; i++) {
-			lines.push(fx.glow(Enum.PartType.Block, new CFrame(centre), new Vector3(0.3, 0.3, 6), WIND, 0.2));
+		for (let i = 0; i < 7; i++) {
+			lines.push(fx.glow(Enum.PartType.Block, new CFrame(centre), new Vector3(0.25, 0.25, 3), WIND, 0.5));
 		}
 		const sparkle = emitterHost(higher(centre, 1), new Vector3(r * 1.6, 0.2, r * 1.6), WIND, 14, 1, 1.6, 3, 0, 180);
 		return { x: z.x, y: z.y, seen: true, centre, r, disc, ring, lines, sparkle, t: 0 };
@@ -298,44 +403,96 @@ export class WuFx implements SpecialModule {
 		this.flyArrow(arrow, hull.add(new Vector3(side * 9, 3, 0)), hull, 0.18, 1, false);
 	}
 
-	/** Volley: the ship turns bow-first toward the field and looses arrows along it. */
-	private arrowshipVolley(e: SimEventLite): void {
-		const ship = this.ships[0];
-		const dir = en(e, "dir") >= 0 ? 1 : -1;
-		const len = en(e, "len") * STUDS_PER_PX;
-		const halfW = en(e, "halfW") * STUDS_PER_PX;
-		const base = ship !== undefined ? ship.base : W(en(e, "x"), en(e, "y"));
-		sheet("sunquan.volley", higher(base, 8), 9, 0.8, WHITE);
-		shakeNear(this.c, base, 0.5, 0.4);
-		const n = 14;
-		for (let i = 0; i < n; i++) {
+	/** Enemies in the volley area in front of a ship (the sim's rule, in studs): forward 0..LEN, within HALF_W of its centre; downed ones are skipped. */
+	private volleyTargets(base: Vector3, dir: number, team: number): number[] {
+		const c = this.c;
+		const lenS = ARROWSHIP_VOLLEY_LEN * STUDS_PER_PX;
+		const halfS = ARROWSHIP_VOLLEY_HALF_W * STUDS_PER_PX;
+		const out: number[] = [];
+		for (let i = 0; i < c.count(); i++) {
+			if (c.teamOf(i) === team || c.actOf(i) === "down") continue;
+			const f = c.foot(i);
+			const fwd = dir * (f.X - base.X);
+			if (fwd >= 0 && fwd <= lenS && math.abs(f.Z - base.Z) <= halfS) out.push(i);
+		}
+		return out;
+	}
+
+	/**
+	 * Looses one volley of arrows from `origin` toward `dir`. Every third arrow lands on a target (cycling through `targets`,
+	 * at its chest); the rest scatter over the area, 15 to 60 studs forward, so about half of them land short of 33 studs.
+	 */
+	private fireVolley(origin: Vector3, dir: number, targets: number[]): void {
+		const c = this.c;
+		const lenS = ARROWSHIP_VOLLEY_LEN * STUDS_PER_PX;
+		const halfS = ARROWSHIP_VOLLEY_HALF_W * STUDS_PER_PX;
+		for (let i = 0; i < VOLLEY_ARROWS; i++) {
+			const zOff = (math.random() * 2 - 1) * halfS * 0.6;
+			const from = origin.add(new Vector3(dir * 7, 5 + (i % 3), zOff * 0.3));
+			const to =
+				i % 3 === 0 && targets.size() > 0
+					? c.chest(targets[math.floor(i / 3) % targets.size()]).add(new Vector3(0, 0, (math.random() - 0.5) * 2))
+					: origin.add(new Vector3(dir * lenS * (0.25 + 0.75 * math.random()), 1 + math.random() * 3, zOff));
 			fx.spawn(() => {
-				fx.wait(0.3 + i * 0.035);
+				fx.wait(i * 0.015);
 				const arrow = makeProp("arrow", "arrow", i % 2 === 0 ? GOLD : WARM, 0);
-				const zOff = (math.random() * 2 - 1) * halfW * 0.6;
-				const from = base.add(new Vector3(dir * 7, 5 + (i % 3), zOff * 0.3));
-				const to = base.add(new Vector3(dir * len * (0.55 + math.random() * 0.45), 1 + math.random() * 3, zOff));
-				this.flyArrow(arrow, from, to, 0.6, 7, true);
+				this.flyArrow(arrow, from, to, 0.25, 7, true);
 				if (i % 3 === 0) {
-					fx.wait(0.6);
+					fx.wait(0.25);
 					fx.burst(to, GOLD, 4, { size: 1, speed: 10 });
 				}
 			});
 		}
-		for (const v of ea(e, "victimIdxs")) {
-			fx.spawn(() => {
-				fx.wait(0.6);
-				impactFx(this.c.chest(v), WARM, 1.3, "sunquan.impact");
-				shakeNear(this.c, this.c.chest(v), 0.6, 0.3);
-			});
+	}
+
+	/**
+	 * Volley event (tick ARROWSHIP_TICKS): the arrows are normally already in the air (frame() fires them 0.25 s earlier), so this
+	 * only fires them when this client has not yet (late join), and lands the impacts at once.
+	 */
+	private arrowshipVolley(e: SimEventLite): void {
+		const ship = this.ships[0];
+		const dir = en(e, "dir") >= 0 ? 1 : -1;
+		const base = ship !== undefined ? ship.base : W(en(e, "x"), en(e, "y"));
+		const victims = ea(e, "victimIdxs");
+		sheet("sunquan.volley", higher(base, 8), 9, 0.8, WHITE);
+		shakeNear(this.c, base, 0.5, 0.4);
+		if (ship === undefined) {
+			this.fireVolley(base, dir, victims);
+		} else if (!ship.fired) {
+			ship.fired = true;
+			this.fireVolley(base.add(ship.drift), dir, victims);
+		}
+		for (const v of victims) {
+			impactFx(this.c.chest(v), WARM, 1.3, "sunquan.impact");
+			shakeNear(this.c, this.c.chest(v), 0.6, 0.3);
+		}
+	}
+
+	/** Shows or hides Sun Quan's sword: standing inside the hull, it would stick out through the planks. */
+	private showShipSword(team: number, on: boolean): void {
+		const c = this.c;
+		for (let i = 0; i < c.count(); i++) {
+			if (c.charOf(i) !== "sunquan" || c.teamOf(i) !== team) continue;
+			const weapon = c.model(i)?.FindFirstChild("Weapon", true);
+			if (weapon === undefined) continue;
+			for (const d of weapon.GetDescendants()) if (d.IsA("BasePart")) d.LocalTransparencyModifier = on ? 0 : 1;
 		}
 	}
 
 	private makeShip(z: SnapZone): ShipView {
+		this.showShipSword(z.team, false);
 		const base = W(z.x, z.y);
 		const dir = z.dir >= 0 ? 1 : -1;
-		const prop = makeProp("sunquan_ship", "ship", Color3.fromRGB(150, 50, 45), 0);
-		return { x: z.x, y: z.y, seen: true, prop, base, dir, heading: new Vector3(0, 0, 1), rise: 0, arrows: [] };
+		// The gate line runs along Z (simToWorld maps sim y to world Z). The block zone is ±60px = ±12 studs around the goal
+		// centre, so the hull should be 24 studs long along Z. Heading (0,0,1) lays the hull along the gate.
+		const shipLen = 24;
+		let prop = makeProp("sunquan_ship", "ship", Color3.fromRGB(150, 50, 45), 0);
+		const len = prop.model.GetExtentsSize().Z;
+		if (math.abs(len - shipLen) > 1 && len > 0) {
+			prop.model.Destroy();
+			prop = makeProp("sunquan_ship", "ship", Color3.fromRGB(150, 50, 45), 0, undefined, shipLen / len);
+		}
+		return { x: z.x, y: z.y, seen: true, prop, base, dir, team: z.team, heading: new Vector3(0, 0, 1), rise: 0, arrows: [], age: 0, fired: false, drift: new Vector3(0, 0, 0) };
 	}
 
 	/** The zone is gone (volley fired or the ship ended): the ship swings its bow toward the field, lingers while the arrows fly, then sinks. */
@@ -350,10 +507,13 @@ export class WuFx implements SpecialModule {
 			1.5,
 			(t) => {
 				const kt = math.min(1, t / 0.35);
-				const h = start.Lerp(target, kt * (2 - kt));
+				const ease = kt * (2 - kt);
+				const h = start.Lerp(target, ease);
 				const heading = h.Magnitude > 0.01 ? h.Unit : target;
 				const sink = t > 0.95 ? math.min(1, (t - 0.95) / 0.5) : 0;
-				const pos = base.add(new Vector3(0, -16 * sink * sink, 0));
+				// The stern pushes into the goal net as the bow swings: the hull drifts dir × 8 studs toward the field.
+				s.drift = new Vector3(s.dir * 8 * ease, 0, 0);
+				const pos = base.add(s.drift).add(new Vector3(0, -16 * sink * sink, 0));
 				placeProp(prop, CFrame.lookAt(pos, pos.add(heading)));
 				return sink < 1;
 			},
@@ -361,6 +521,7 @@ export class WuFx implements SpecialModule {
 				fx.burst(higher(base, 1), WATER, 18, { size: 2.2, speed: 22 });
 				prop.model.Destroy();
 				for (const a of arrows) a.model.Destroy();
+				this.showShipSword(s.team, true);
 			},
 		);
 	}
@@ -378,19 +539,12 @@ export class WuFx implements SpecialModule {
 			(v) => {
 				v.t += dt;
 				const g = math.min(1, v.t / 0.25);
-				const pulse = 0.8 - math.min(1, v.t / 0.5) * 0.25;
-				setDisc(v.disc, higher(v.centre, 0.12), v.r * g, pulse);
-				v.ring.set(higher(v.centre, 0.2), v.r * (1 - 0.35 * math.min(1, v.t / 0.5)), 0.2);
-				for (let i = 0; i < v.petals.size(); i++) {
-					const ang = v.t * 9 + (i / v.petals.size()) * 2 * math.pi;
-					const rad = v.r * (0.35 + 0.4 * ((i % 3) / 2)) * g;
-					v.petals[i].CFrame = new CFrame(v.centre.add(new Vector3(math.cos(ang) * rad, 0.5 + (i % 4) * 0.5, math.sin(ang) * rad))).mul(CFrame.Angles(ang, ang * 0.7, 0));
-				}
+				setDisc(v.disc, higher(v.centre, 0.12), v.r * g, 0.9);
+				v.ring.set(higher(v.centre, 0.2), v.r * g, 0.4);
 			},
 			(v) => {
 				v.disc.Destroy();
 				v.ring.destroy();
-				for (const p of v.petals) p.Destroy();
 			},
 		);
 
@@ -403,20 +557,12 @@ export class WuFx implements SpecialModule {
 			(v) => {
 				v.t += dt;
 				const g = math.min(1, v.t / 0.3);
-				setDisc(v.disc, higher(v.centre, 0.12), v.r * g, 0.78 + 0.08 * math.sin(v.t * 8));
+				setDisc(v.disc, higher(v.centre, 0.12), v.r * g, 0.9);
 				v.ring.set(higher(v.centre, 0.2), v.r * g, 0.15);
-				const radii = [0.85, 0.58, 0.32];
-				for (let i = 0; i < v.runes.size(); i++) {
-					const rr = math.floor(i / 8);
-					const ang = ((i % 8) / 8) * 2 * math.pi + v.t * (rr % 2 === 0 ? 4 : -4);
-					const rad = v.r * radii[rr] * g;
-					v.runes[i].CFrame = new CFrame(v.centre.add(new Vector3(math.cos(ang) * rad, 0.4, math.sin(ang) * rad))).mul(CFrame.Angles(0, ang * 2, 0));
-				}
 			},
 			(v) => {
 				v.disc.Destroy();
 				v.ring.destroy();
-				for (const p of v.runes) p.Destroy();
 			},
 		);
 
@@ -429,7 +575,7 @@ export class WuFx implements SpecialModule {
 			(v) => {
 				v.t += dt;
 				const g = math.min(1, v.t / 0.3);
-				setDisc(v.disc, higher(v.centre, 0.12), v.r * g, 0.82 + 0.06 * math.sin(v.t * 5));
+				setDisc(v.disc, higher(v.centre, 0.12), v.r * g, 0.9);
 				v.ring.set(higher(v.centre, 0.2), v.r * g, 0.2);
 				for (let i = 0; i < v.lines.size(); i++) {
 					const ang = v.t * 5 + (i / v.lines.size()) * 2 * math.pi;
@@ -457,6 +603,11 @@ export class WuFx implements SpecialModule {
 				const lift = -16 * (1 - v.rise) * (1 - v.rise);
 				const pos = v.base.add(new Vector3(0, lift, 0));
 				placeProp(v.prop, CFrame.lookAt(pos, pos.add(v.heading)));
+				v.age += dt;
+				if (!v.fired && v.age >= SHIP_FIRE_AT) {
+					v.fired = true;
+					this.fireVolley(v.base.add(v.drift), v.dir, this.volleyTargets(v.base, v.dir, v.team));
+				}
 			},
 			(v) => this.dropShip(v),
 		);
@@ -557,13 +708,11 @@ export class WuFx implements SpecialModule {
 		for (const v of this.gusts) {
 			v.disc.Destroy();
 			v.ring.destroy();
-			for (const p of v.petals) p.Destroy();
 		}
 		this.gusts = [];
 		for (const v of this.portals) {
 			v.disc.Destroy();
 			v.ring.destroy();
-			for (const p of v.runes) p.Destroy();
 		}
 		this.portals = [];
 		for (const v of this.winds) {
@@ -574,6 +723,7 @@ export class WuFx implements SpecialModule {
 		}
 		this.winds = [];
 		for (const v of this.ships) {
+			this.showShipSword(v.team, true);
 			v.prop.model.Destroy();
 			for (const a of v.arrows) a.model.Destroy();
 		}

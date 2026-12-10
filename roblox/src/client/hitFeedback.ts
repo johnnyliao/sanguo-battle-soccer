@@ -16,7 +16,7 @@ const DUST_PUSH = 2;
 
 /** Briefly tints the victim's model red. */
 export function flashVictim(model: Model | undefined): void {
-	if (model === undefined) return;
+	if (model === undefined || model.FindFirstChild("HitFlash") !== undefined) return;
 	const hl = new Instance("Highlight");
 	hl.Name = "HitFlash";
 	hl.FillColor = FLASH_RED;
@@ -41,7 +41,7 @@ export function damageNumber(pos: Vector3, dirX: number, dirZ: number, damage: n
 	const t = new Instance("TextLabel");
 	t.BackgroundTransparency = 1;
 	t.Size = UDim2.fromScale(1, 1);
-	t.Text = `-${damage}`;
+	t.Text = `-${math.max(1, math.round(damage))}`;
 	t.Font = Enum.Font.GothamBlack;
 	t.TextScaled = true;
 	t.TextColor3 = NUMBER_COLOR;

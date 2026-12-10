@@ -110,7 +110,6 @@ export class ShuFx implements SpecialModule {
 		fx.burst(higher(me, 3), GREEN, 40, { size: 3, speed: 22 });
 		sheet("guanyu.ring", higher(me, 3), 9, 0.6, GREEN);
 		sheet("guanyu.dragon", higher(me, 4), 9, 0.9, WHITE);
-		this.c.trails(idx, 0.7);
 		const c = this.c;
 		trailOrbs(() => higher(c.foot(idx), 2.8), 0.6, GREEN, GOLD, 3, 0.04);
 		shakeNear(c, me, 0.5, 0.3);
@@ -119,7 +118,7 @@ export class ShuFx implements SpecialModule {
 	private rideHit(e: SimEventLite): void {
 		const v = en(e, "victimIdx");
 		const p = this.c.chest(v);
-		impactFx(p, GREEN, 2.0, "guanyu.impact");
+		impactFx(p, GREEN, 1.1, "guanyu.impact");
 		shakeNear(this.c, p, 1.4, 0.6);
 	}
 
@@ -262,7 +261,6 @@ export class ShuFx implements SpecialModule {
 		fx.ring(higher(me, 0.4), 6, 1, 0.3, GOLD, 0.8, 0.5);
 		fx.burst(higher(me, 4.5), GOLD, 14, { size: 1.8, speed: 14 });
 		sheet("zhaoyun.lunge", higher(me, 5).add(fwd.mul(5)), 9, 0.6, WHITE);
-		c.trails(idx, 0.5);
 		trailOrbs(() => higher(c.foot(idx), 4.5), 0.45, GOLD, WHITE, 3.4, 0.025);
 		shakeNear(c, me, 0.6, 0.3);
 	}
@@ -348,7 +346,7 @@ export class ShuFx implements SpecialModule {
 			return undefined;
 		}
 		if (bike === undefined) {
-			bike = { prop: makeProp("guanyu_bike", "bike", Color3.fromRGB(220, 40, 40), this.c.footOffset(idx), new Vector3(0, 0.6, 0)), acc: 0, wave: 0 };
+			bike = { prop: makeProp("guanyu_bike", "bike", Color3.fromRGB(220, 40, 40), this.c.footOffset(idx), new Vector3(0, 0.6, 0), 1.3), acc: 0, wave: 0 };
 			this.bikes.set(idx, bike);
 		}
 		const rootCF = placeProp(bike.prop, CFrame.lookAt(foot, foot.add(facing)));
