@@ -1,3 +1,137 @@
+# 小任務（2026-12-09）：營帳選單與外觀頁
+- [x] 1. 營帳／出戰準備的武器選單改成可捲動（三排可見）— me — files: client/storyUi.ts optionGrid
+- [x] 2. 外觀頁加「裝備」格（列出有 _set 資產且擁有的新裝備，例玄武；點了送 SetOutfit）＋中間即時 3D 預覽（重用 previewStage，跟著看到的 look／裝備更新，可拖曳轉）— worker — files: client/lookUi.ts, client/storyUi.ts, client/previewStage.ts — verify: npm run build
+- [x] 3. 使用者實測：預覽 OK，但要「玄武拆部位、各格隨意搭配」（12-09）
+## 裝備拆部位（使用者決定 12-09）
+- 沿用舊 5 格：頭盔 helm／肩甲 pauldron+crests／胸甲＝其餘全部（cuirass、belt、bracer、tasset、greave、boot、戰袍 cloth、底衣染色、腰扣）／披風 RuntimeCape／背飾（玄武沒有）。外觀頁另加「武器外觀」格：只換刀的樣子，能力值照營帳武器；武器種類不同就不顯示。
+- 存檔 profile.gear.pieces（格→裝備 id）；同格選舊部件或「不穿」會清掉裝備部件；自動穿最新清全部手選含裝備部件。試衣間「穿上出戰」＝所有格都設成該裝備。
+- 特效：金／紅階盔甲特效跟著胸甲走，刀特效跟著武器外觀走。
+- [x] 4. 資料＋伺服器：GearPieces 型別、gearPiece 指令、存檔清理、SetOutfit 相容、SetupPlayer.gearPieces（不再改主公武器種類）— worker — files: shared/equipment.ts, shared/net.ts, server/match.server.ts, server/profile.ts
+- [x] 5. 客戶端穿戴：equipGear 依格過濾、多件混搭、特效容錯、render.ts／previewStage.ts 改吃 gearPieces — worker
+- [x] 6. 外觀頁：拿掉「裝備」格、各格列出有該部位的裝備、加「武器外觀」格 — worker
+- [ ] 7. 使用者實測
+
+# Goal（2026-12-07 裝備重做：9 套 × 4 階 = 36 件＋關卡掉落）
+舊收集裝備（COSMETICS 的盔甲部件、主公舊武器）全部換成高細節新裝備。初階白／中階藍／高階金／傳說紅；金、紅帶高品質特效。
+
+# Constraints / decisions
+- **使用者決定（18:55 後）：玩家自己的 Roblox 角色穿上裝備**（保留玩家的頭、臉、方塊手與身形），不換身體；generate_avatar 整身人偶作廢。
+- 一件＝畫在玩家四肢軀幹上的高細節戰袍（GearMeshes.<id>_cloth，優先 1024 SurfaceAppearance）＋少量 3D 零件（頭盔、肩甲、胸甲、腰甲、披風，階級越高越多）＋武器。四肢硬殼作廢。使用者強調衣服不可粗糙。
+- 同套 4 階同主題，但輪廓要逐階變複雜，不可只換色。
+- 三個付費將軍保留不動；不得用其專屬主題／特效（火龍、雷、虎風）。
+- 刀 sword：tortoise 玄武、wolf 蒼狼、bloodmoon 血月；槍 spear：phoenix 白鳳、scale 龍鱗、cavalry 鐵騎；扇 fan：crane 鶴羽、star 星宿、bamboo 墨竹。
+- id＝<set>_<1..4>；資產 ReplicatedStorage.GearMeshes.<id>_set（盔甲部件）／<id>_weapon；equipment.ts 的 bodyAsset 之後改名。
+- 使用者決定：36 件一律不做手指，用玩家原本的 Roblox 手。
+- 舊裝備等新的驗收過再刪；開工前 rbxl 已備份。
+
+# 最新交接（2026-12-08 收工，先讀這段；下面的舊交接只當歷史）
+**現況**：玄武紅階 tortoise_4 造型（v9）使用者說可以；刀光＋腳下法陣被退回後重做（xw12），審查各 8 分，**等使用者實玩回覆**。沒有工人在跑，Studio 已存檔，全部未 commit。
+**下一步**：1) 問使用者紅階特效可不可以；2) 可以才做玄武藍、白（tortoise_1/2 的 _set 已退件，目前穿不了）；3) 再做其他 8 套；4) 掉落、存檔、背包 UI、刪舊裝備。
+**做法**：
+- 盔甲＝client/gearOrnate.ts 程式建模（set 屬性 Ornate；新設計在 DESIGNS 加一筆）＋tools/make-ornate-textures.mjs 雕花 PBR 圖。
+- 特效＝client/gearLegendFx.ts（寶石光、光點、法陣、刀光）＋gearSwing.ts、matchFx.ts（命中星芒）、render.ts（紅裝腳圈變細外框）；貼圖 tools/make-legend-fx-textures.mjs。
+- 流程：能看圖的美術工人（opus）＋獨立審查員對照評分，8 分以上才給使用者看；主 agent 只看文字。一個工人一輪 20～30 萬 token，修改要一次列完。
+**使用者退件標準**：只換色不行；要細節、細緻、有質感，讓人想收集。退過：粗六角線、均勻半透明的刀光、AI 重畫貼圖、AI 小飾品。審查員退過：像足球的胸徽、青蛙臉、像火焰的頭盔翅。不加手甲（用玩家原本的手）。
+**今天的 BUG**：穿套裝不能動＝工人中斷留下 DebugFreezeAI。已清並改 debugHook.ts 不凍真人。**除錯屬性只准在 Play 中設，不准在 Edit 設**（下面舊測試法寫 Edit 設的作廢；DebugGear 在 Client 設、送 story 指令前設即可）。DebugRun（Server）讓主公真的跑；DebugFxHold 定格刀光。
+**已知未修**：普攻前臂進胸甲最深 0.27、刀柄尾碰肩甲 1 格（要動揮刀動作）；金階背後像尾巴的東西＝推測是戰裙穿披風（要改 tortoise_3，未動）；法陣暗紅底偏棕。
+**未驗證**：特效實際動態、命中星芒畫面、比賽真倒地、試衣間、手機、其他體型（戰袍 UV 與彎角照使用者身形；標準身形仍未問）、多人同場 EditableMesh 額度（約剩 6，每件披風用 1）、金階共用披風程式（xw8-gold 看過正常，之後沒再拍）。
+**圖**：scratch-shots/xw12-*（特效）、xw10-red-*（盔甲）。舊版備份 scratch-shots/backup/ornate_v6、v8、v9；退件在 ServerStorage.GearRejects。
+
+# 舊交接（2026-12-08 早上，歷史）
+**現況**：樣板「玄武金階 tortoise_3」第 6 版已在故事關穿在使用者自己的角色上，圖已給使用者（scratch-shots/gear-v6-*.png）。**使用者還沒回覆造型可不可以**；沒過關，其餘 35 件未開始。沒有工人在跑。全部未 commit。
+
+**第 7 版（12-08，圖 scratch-shots/gear-v7-*.png 已給使用者，等回覆）**
+- 披風卡腿已修：站立＋普攻 226 格、一般跑動 180 格皆 0（衝刺未驗）。戰裙改素黑（貼圖 119151688470747，沒有金邊：UV 碎島；舊版在 GearRejects.tortoise_3_skirt_busy_old）。
+- 刀：普攻收招約 0.2 秒擦右肩 0.43（以軀幹外框估），頭 0.08。未修。握點誤差 0。
+- 外觀項（戰裙質感、腰扣、刀光、領口、膝蓋）圖檔判讀多為 UNSURE，未過。
+- 測試法補充：Actors 只在 Client；Play 前在 Edit 設 DebugFreezeAI=true 比賽才不會被打完；DebugAct="lord_<UserId>:attack" 出招；特寫鏡頭用 Workspace 屬性 DebugWho=charId＋DebugView=Vector3(偏角,距離,高度)＋DebugPart；DebugCape=true 後讀 GearWear 的 CapeDepth／CapeBoost。execute_luau 自己設相機會被遊戲蓋掉。
+
+**第 8 版（12-08）：使用者說造型可以，只嫌刀柄沒拿好；要求先弄完這套。** 圖 scratch-shots/gear-v8-*.png。
+- 刀：GripRot 69→0（69 度刀貼著前臂，整段動作穿手臂）、刀放大 1.2、RightGrip=(0.081,-1.716,0)。純動畫 θ=0 待機／跑／普攻 0 穿模；實戰收招淡出時拳頭經過下巴旁約 1～2 格（頭 0.4），是動作本身，未修。
+- 戰裙金邊貼圖 109773098209707／金屬 108978013413183；金階特效 GearFx（gearWear.ts 尾端）已做。量產其他武器時握把一律：角度 0、柄要比拳頭（0.94 格）長。
+
+**普攻與試衣間（12-08）**
+- 試衣間（出征台→F8）右側改成新裝備清單，「穿上出戰」可穿裝備；shared/creator.ts 的帳號每次載入自動擁有全部物品。
+- 刀的普攻：client/gearSwing.ts 共用 bladePose.ts 程式橫斬（刀焊在手上不動，手臂 IK 帶刀；舊的角度表會反握，已廢）。刃向在 GearMeshes.tortoise_3_weapon 的 EdgeDir（真刃＝凸弧 +X，另斜 25 度讓手肘降低；-X 會變刀背砍）。改 EdgeDir／Slash* 後要重跑 anim-check，bladePose 快取不看 EdgeDir。收招 0.95 秒（太快刀面會彈翻）。使用者 12-08 說可以了（跑動出招、刀光、鏟球、收招末段 agent 沒驗過）。槍、扇還沒做。
+- Lessons：量測前先確認手上的武器名稱是 <id>_weapon；不要在使用者自己的 Play 裡下指令（先停掉重開）。
+
+**等使用者決定**
+1. 第 6 版整體造型可不可以（可以才修下面的清單；要改造型就先改，免得動畫驗兩次）。
+2. 各玩家身形 UV 不同，貼圖不通用。建議：穿裝備時換成同一種標準方塊身形，臉、頭髮、配件保留。未問到答案。
+
+**第 6 版待修／待驗**
+- 待修：戰裙花紋太雜；披風亂戰中卡腿（約 175 格有 4～10 格，深約 0.6）。
+- 待重測：亂戰普攻刀穿頭 36 格、軀幹 61 格，數據不穩（單獨普攻軀幹 2 格，原本的刀 8 格）。
+- 沒驗到：握刀近照、腰扣、刀光、披風貼背、膝蓋花紋對齊、披風跳動；animation-reviewer 這輪沒跑。
+- 還沒做：金／紅階特效。
+
+**測試方法（必照做）**
+- 編輯模式設 Workspace.DebugGear="tortoise_3"、DebugOutfit=nil（平常值 inferno，測完還原），Play 後開**故事關** Net.Command {cmd="story",stageId=1}，不可用 cmd="start"（會穿到武將）。
+- 先確認 Player0 的 UpperTorso MeshId 含 8650168468 才往下測。
+
+**檔案**
+- roblox/src/shared/equipment.ts：36 件資料＋掉落表＋rollDrop（未接伺服器；bodyAsset 欄位是舊做法，要改成 _set／_cloth）。
+- roblox/src/client/gearWear.ts：穿盔甲、戰袍貼圖、武器、執行時披風與腰扣；render.ts 的 debugGear 段呼叫它。infernoArmor.ts 的 fitTemplate、rankGear.ts 的 hideHair 改 export。
+- tools/make-tortoise-cloth.mjs（把戰袍畫到肢體 UV）、tools/make-tortoise-cape-texture.mjs、art-src/tortoise/。
+- Studio：ReplicatedStorage.GearMeshes.tortoise_3_set／_cloth／_weapon；ServerStorage 的 Mannequin_A_UserAvatar、GearRejects、tortoise_3_old_v3、Tortoise3_GenSources 是工作暫存。
+- 備份：scratch-shots/backup/sanguo-before-gear36.rbxl（開工前）。
+- 掉落規則（已告知使用者）：教學關不掉；1～7 關贏了 35%，第 8 關必掉；白藍金紅機率見 equipment.ts 的 QUARTER_WEIGHTS；不掉重複。
+
+**使用者要求**：品質細節拉滿、驗收要確實、最小 token、樣板好了直接給圖。
+
+# Steps
+- [x] 1. 樣板 tortoise_3（金）：使用者 12-08 說可以了
+- [x] 2. shared/equipment.ts 36 件資料＋掉落表
+- [ ] 3. 金／紅特效樣板 — verify: studio-checker
+- [ ] 4. 玄武其餘 3 階，再做其他 8 套，分批、每套都驗（使用者 12-08 說繼續做）
+  - 1/2/4 階武器已存在（EdgeDir 未驗、握柄未照第 8 版修）。身形資料已存 art-src/tortoise/geo。
+  - [x] 4a. 三階戰袍顏色圖（法線／金屬／粗糙沿用金階，只上傳顏色）＋紅階特效 — implementer
+  - [x] 4b. 三階盔甲零件＋武器握柄刃向 — Studio worker
+  - [x] 4c. 上傳戰袍圖、建 _cloth（upload_image 只收網址：python http.server 綁 127.0.0.1 開 cloth 資料夾） — Studio worker
+  - 12-08 使用者退回第一版三階（「爛死了」）：盔甲已移到 ServerStorage.GearRejects，白、藍兩階等紅階點頭才做。
+  - [ ] 4d. 紅階重做第 5 版（審查員 7/10，金階 6.5）已給圖 scratch-shots/xw5-red-*.png，等使用者回覆。做法：金階零件＋tools/recolor-tortoise-red.mjs 逐像素換色、肩甲放大 1.2、刀＝金階刀 1.06 倍。未驗：動作中肩甲、新刀普攻、披風上的尾巴狀物（金階也有）。
+  - 使用者 12-08 回覆 v5：還不夠，要更多細節、更細緻、更有質感（有動力收集），最高品質。
+  - [x] 4e. 紅階 v9 造型使用者 12-08 說可以；v10＝打磨＋特效（gearLegendFx.ts），圖 scratch-shots/xw10-red-*.png 已給。做法：client/gearOrnate.ts 程式建模（set 屬性 Ornate，DESIGNS 加一筆）＋tools/make-ornate-textures.mjs 雕花圖。已知：普攻時左前臂進胸甲最深 0.27、刀柄尾碰肩甲 1 格；未驗：手機、其他體型、換裝後特效清除、多人時 EditableMesh 額度（約 6）。測跑動用 DebugRun。
+  - [ ] 4f. 紅階刀光＋腳下法陣使用者退回後重做（gearLegendFx.ts、tools/make-legend-fx-textures.mjs），審查各 8 分，圖 xw12-*.png 等使用者回覆。除錯屬性只准在 Play 中設，不准在 Edit 設（曾留下 DebugFreezeAI 凍住使用者主公）。
+  - Lessons：美術交給「自己看得到圖的工人」＋獨立審查員並排評分最有效；避開足球狀六角圓徽、獸臉、像火焰的尖形。
+  - Lessons：generate_texture 重畫已認可零件＝被退；AI 生成小飾品（蛇冠、蛇頭、盔纓）三次全失敗，不要再用；先跟金階並排給審查員打分，高過金階才給使用者。
+  - Lessons：角色只在 Client 的 Workspace.Actors.Player0；DebugAct 要在 **Server** 設（Client 設無效，checker 兩輪因此沒拍到普攻）；全身鏡頭 DebugView=(0,17~20,0)；故事關開始後等 18 秒貼圖才下載完；生成頭盔先量正面最低點（≥0.28 頭高）確認開臉再採用。
+- [ ] 5. 存檔 v4、伺服器掉落發放、穿脫、比賽套用（含標準身形，若使用者同意）— verify: build＋Play
+- [ ] 6. 背包與掉落 UI
+- [ ] 7. 刪舊裝備與引用（COSMETICS 盔甲部件、主公舊武器）、舊存檔轉換 — 新的驗收過才刪
+- [ ] 8. 全 36 件總驗收，圖給使用者
+
+# Lessons learned
+- 走過的錯路：①整身 AI 人偶（被退：頭手怪）②四肢每節套硬殼（露膚、穿模）③測到趙雲身上。現行＝畫的戰袍＋少量 3D 零件。
+- 先做 1 件給使用者看再量產。
+- generate_mesh 做披風是硬板；EditableMesh 不能烤成資產（CreateAssetAsync 被拒），所以披風執行時建立。generate_texture 畫戰袍會糊，改用程式畫。
+- 武器網格要有 RightGrip attachment（刀柄中央）；tortoise_3_weapon 有 GripRot=(69,0,0)。
+- 截圖只有 studio-checker 能拍（hook 擋）；人要佔畫面 80%，否則看不清，白拍。大工人一輪吃 25～34 萬 token，派工要更小更窄。
+
+---
+
+# Goal（2026-12-07 15 名武將普攻／大招檢視，不含三個套裝將軍）
+動作順、打擊感好、大招看得清楚。
+
+# Constraints / decisions
+- 使用者決定：三個將軍是課金頂級規格，其他武將只做普通規格，華麗程度必須明顯低於將軍。
+- 只改 roblox/src/client 表現層，不改 src/sim 規則與數值。比賽路徑（match*.ts）為準，specials*.ts 只給武將展示。
+- 命中停頓 0.045 秒（將軍 0.065）。
+
+# Steps
+- [x] 1. 共用普攻手感：收招放慢、命中停頓、5 人補刀光、命中特效量控管 — worker — verify: npm run build
+- [x] 2. Studio 專用除錯鉤子：指定球員出普攻／大招 — worker — verify: npm run build
+- [x] 3. 15 人逐一看普攻與大招 — worker（studio-checker）
+- [x] 4. 只修 3 找出的缺點（普通規格）— worker
+- [ ] 5. anim-check＋animation-reviewer，截圖給使用者確認
+
+# Lessons learned
+- 自動截圖：先在背景啟動 shots 腳本（T0＝現在+200 秒），再讓 Studio 配合 T0；整批拍前先驗一張。execute_luau 執行期間若遊戲改鏡頭，結束時會被還原成 Custom，開賽要用 task.delay／屬性觸發。
+- Studio 測試先清 Workspace.DebugOutfit，否則操控的武將會變成套裝將軍。
+- fx 貼圖內容碰到格子邊緣會露直邊，抬高或 ZOffset 治不了，只能不用該圖或重做。
+
+---
+
 # Goal（2026-12-05 套裝上線：閃電將軍／烈火將軍）
 主公可永久擁有並穿上兩套套裝；取得方式＝遊玩（烈火：任務線；閃電：收集雷紋令）或 Robux 直接買（Game Pass）。
 
