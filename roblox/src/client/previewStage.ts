@@ -1,6 +1,7 @@
-import type { LookMap } from "shared/cosmetics";
+import { SLOTS, type LookMap } from "shared/cosmetics";
 import type { LordClass } from "shared/game/data";
-import { drawAvatar, makeAvatar, type AvatarView } from "./avatars";
+import { drawAvatar, makeAvatar, PUNCH_RECOVER, triggerAttack, type AvatarView } from "./avatars";
+import { initMatchWeapon, setMatchTrails, swingMatchWeapon } from "./matchWeapons";
 import { shakeOffset } from "./fx";
 import { equipInfernoArmor, refitInfernoArmor } from "./infernoArmor";
 import type { AttackVariant } from "./bladeAttack";
@@ -11,6 +12,10 @@ import { handModeFor, weaponFor } from "./warlordWeapons";
 import { createWeaponFx, type WeaponFx } from "./weaponFx";
 import { createLookFx, type LookFx } from "./lookFx";
 import { applyLook } from "./rankGear";
+import { allPieces, gearById, GEAR_PIECE_SLOTS, type GearPieces } from "shared/equipment";
+import type { LordWeapon } from "shared/net";
+import { createGearSwing, standOnFeet, type GearSwing } from "./gearSwing";
+import { attachGearWeapon, equipGearPieces, gearWeaponTemplate, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
 
 const Lighting = game.GetService("Lighting");
 const Players = game.GetService("Players");
@@ -26,6 +31,9 @@ const FOV = 42;
 const VIEW_ANGLE = { front: 0, side: math.pi / 2, back: math.pi };
 
 type View = keyof typeof VIEW_ANGLE;
+/** Same strike time as a match punch (render.ts PUNCH_SWING). */
+const PUNCH_SWING = 0.15;
+
 type Effect = "entrance" | "goal" | "attack";
 type Fit = { id: string; depth: number; offsetY: number };
 export type Outfit = "none" | "inferno" | "lightning" | "gale";
@@ -34,6 +42,13 @@ export interface PreviewStage {
 	setLook(look: LookMap, lordClass: LordClass, fit?: Fit): void;
 	setInferno(active: boolean): void;
 	setOutfit(outfit: Outfit): void;
+	/**
+	 * Wears collectible gear pieces (shared/equipment.ts, slot by slot) on the base lord; no pieces takes it off. lordWeapon = the lord's
+	 * camp weapon kind: a gear weapon shows only when its kind matches it. Replaces any outfit.
+	 */
+	setGearPieces(pieces: GearPieces | undefined, lordWeapon?: LordWeapon): void;
+	/** Wears every piece of one collectible gear item (shared/equipment.ts id, the fitting room) on the base lord; undefined takes it off. Replaces any outfit. */
+	setGear(id: string | undefined): void;
 	/** QA: weapon override (a warlordWeapons id such as "thunder_spear"); undefined restores the outfit's own weapon. Re-applies the outfit. */
 	setWeapon(id: string | undefined): void;
 	getOutfit(): Outfit;
@@ -41,6 +56,8 @@ export interface PreviewStage {
 	getOutfitTemplates(): MeshPart[];
 	refitOutfit(): void;
 	setView(view: View): void;
+	/** Moves the lord to this fraction of the screen width (0.5 = centre, e.g. 0.42 for a window left of centre); undefined restores the default framing. */
+	setScreenOffset(fractionX: number | undefined): void;
 	rotate(deltaX: number): void;
 	zoom(delta: number): void;
 	setRunning(running: boolean): void;
@@ -148,6 +165,17 @@ function applyInfernoBase(avatar: Model, outfit: Outfit): () => void {
 	return () => restore.forEach((restoreProperty) => restoreProperty());
 }
 
+/** The same look slot by slot (a missing slot and an undefined one count as the same). */
+function sameLook(a: LookMap, b: LookMap): boolean {
+	return SLOTS.every((slot) => a[slot] === b[slot]);
+}
+
+/** The same fitting-room fit (two undefined fits are the same). */
+function sameFit(a: Fit | undefined, b: Fit | undefined): boolean {
+	if (a === undefined || b === undefined) return a === b;
+	return a.id === b.id && a.depth === b.depth && a.offsetY === b.offsetY;
+}
+
 function isRig(instance: Instance | undefined): instance is Model {
 	return instance?.IsA("Model") === true && instance.FindFirstChildOfClass("Humanoid")?.RigType === Enum.HumanoidRigType.R15
 		&& instance.FindFirstChild("HumanoidRootPart")?.IsA("BasePart") === true && instance.FindFirstChild("UpperTorso")?.IsA("BasePart") === true;
@@ -229,6 +257,18 @@ export function createPreviewStage(): PreviewStage {
 	let lookFx: LookFx | undefined;
 	let outfit: Outfit = "none";
 	let outfitGear: Folder | undefined;
+	// Collectible gear (裝備): the worn pieces, the camp weapon kind they are judged against, and the "GearWear" folder on the current base avatar.
+	let gearPieces: GearPieces | undefined;
+	let gearWeapon: LordWeapon | undefined;
+	let gearFolder: Folder | undefined;
+	// Normal attack with gear on: the match's own clip, weapon swing and trails.
+	let gearTrails: Trail[] = [];
+	let gearSwing: GearSwing | undefined;
+	let swingUntil = 0;
+	let trailUntil = 0;
+	// The lord template the base avatar is cloned from (rebuilt on every gear change); baseOwned = a default rig we made.
+	let baseTemplate: Model | undefined;
+	let baseOwned = false;
 	let outfitFx: InfernoPreviewFx | undefined;
 	let weaponFx: WeaponFx | undefined;
 	let attackVariant: AttackVariant = "B";
@@ -243,6 +283,8 @@ export function createPreviewStage(): PreviewStage {
 	let elapsed = 0;
 	let azimuth = 0;
 	let distance = 21;
+	/** Screen fraction for the lord (see setScreenOffset); undefined keeps the default framing. */
+	let screenX: number | undefined;
 	const savedBrightness = Lighting.Brightness;
 	const savedExposure = Lighting.ExposureCompensation;
 	const savedAmbient = Lighting.Ambient;
@@ -275,6 +317,45 @@ export function createPreviewStage(): PreviewStage {
 		restoreBase = undefined;
 	}
 
+	/** Removes the worn gear folder; the cape state is dropped too (a destroyed folder is cleaned up by updateGearCape). */
+	function dropGear(): void {
+		const old = gearFolder;
+		gearFolder = undefined;
+		gearTrails = [];
+		gearSwing = undefined;
+		if (old === undefined) return;
+		old.Destroy();
+		updateGearCape(old, 0, 0);
+	}
+
+	/** Throws away the base avatar and clones a fresh one from the lord template (the gear dyes the rig, so it cannot be undone). */
+	function buildBase(): void {
+		dropGear();
+		avatar?.model.Destroy();
+		avatar = undefined;
+		if (destroyed || baseTemplate === undefined) return;
+		avatar = makeAvatar(baseTemplate, folder, LORD_HEIGHT, charId, undefined, gearWeapon);
+	}
+
+	/** The same worn pieces slot by slot (two undefined counts as the same). */
+	function samePieces(a: GearPieces | undefined, b: GearPieces | undefined): boolean {
+		if (a === undefined || b === undefined) return a === b;
+		return GEAR_PIECE_SLOTS.every((slot) => a[slot] === b[slot]);
+	}
+
+	/** Wears the pieces (no pieces = take it off) with the camp weapon kind lordWeapon, and drops any outfit. */
+	function applyGearPieces(pieces: GearPieces | undefined, lordWeapon?: LordWeapon): void {
+		if (destroyed) return;
+		const wanted = hasGearPiece(pieces) ? pieces : undefined;
+		if (outfit === "none" && samePieces(wanted, gearPieces) && lordWeapon === gearWeapon) return;
+		clearOutfit();
+		outfit = "none";
+		gearPieces = wanted;
+		gearWeapon = lordWeapon;
+		buildBase();
+		refreshLook();
+	}
+
 	function destroy(): void {
 		if (destroyed) return;
 		destroyed = true;
@@ -298,6 +379,9 @@ export function createPreviewStage(): PreviewStage {
 		}
 		for (const banner of bannerInstances) banner.Destroy();
 		clearOutfit();
+		dropGear();
+		if (baseOwned) baseTemplate?.Destroy();
+		baseTemplate = undefined;
 		folder.Destroy();
 		avatar = undefined;
 		lookFx = undefined;
@@ -332,9 +416,33 @@ export function createPreviewStage(): PreviewStage {
 			weaponFx?.frame(0, running);
 			return;
 		}
+		if (gearPieces !== undefined && gearFolder !== undefined) return;
 		clearOutfit();
 		if (lordClass === undefined) return;
-		applyLook(avatar.model, look, lordClass, fit);
+		// Worn gear replaces only the rank armour slots its pieces cover. The look goes on first and the gear after it (the look must
+		// not re-run later, it would unhide the gear's hair).
+		const shown = withoutArmour(look, gearPieces);
+		applyLook(avatar.model, shown, lordClass, fit);
+		if (gearPieces !== undefined) {
+			const gear = new Instance("Folder");
+			gear.Name = "GearWear";
+			gear.Parent = avatar.model;
+			gearFolder = gear;
+			if (hasArmourPiece(gearPieces)) equipGearPieces(avatar.model, gear, gearPieces);
+			standOnFeet(avatar);
+			// The gear weapon shows only for the camp weapon's kind; otherwise the lord keeps his own weapon and attack.
+			const weaponId = gearPieces.weapon;
+			const weaponGear = weaponId !== undefined ? gearById(weaponId) : undefined;
+			const weaponSkin = weaponGear !== undefined && weaponGear.weapon === gearWeapon ? weaponGear : undefined;
+			if (weaponSkin !== undefined) {
+				const weapon = gearWeaponTemplate(weaponSkin.id);
+				const templateScale = baseTemplate?.GetScale() ?? 0;
+				if (weapon !== undefined) attachGearWeapon(avatar.model, weapon, templateScale > 0 ? avatar.model.GetScale() / templateScale : 1);
+			}
+			gearTrails = initMatchWeapon(avatar.model, charId, avatar.root, gearWeapon);
+			setMatchTrails(gearTrails, false);
+			gearSwing = weaponSkin !== undefined ? createGearSwing(avatar, weaponSkin, gearTrails) : undefined;
+		}
 		fxModel?.Destroy();
 		fxModel = new Instance("Model");
 		fxModel.Name = "LookPreviewEffects";
@@ -343,21 +451,40 @@ export function createPreviewStage(): PreviewStage {
 		const height = head?.IsA("BasePart")
 			? avatar.footOffset + head.Position.Y - avatar.root.Position.Y + head.Size.Y / 2
 			: LORD_HEIGHT;
-		lookFx = createLookFx(fxModel, look, lordClass, true, player.DisplayName, height);
+		lookFx = createLookFx(fxModel, shown, lordClass, true, player.DisplayName, height);
 		lookFx.frame(0, CENTER, FACING);
 	}
 
 	function applyOutfit(nextOutfit: Outfit): void {
-		if (destroyed || nextOutfit === outfit) return;
+		if (destroyed || (nextOutfit === outfit && gearPieces === undefined)) return;
 		clearOutfit();
 		outfit = nextOutfit;
 		pending = undefined;
+		if (gearPieces !== undefined) {
+			// An outfit replaces the gear: the base avatar is cloned again without it (and without the camp weapon kind).
+			gearPieces = undefined;
+			gearWeapon = undefined;
+			buildBase();
+		}
 		refreshLook();
 	}
 
 	function playEffect(effect: Effect): void {
 		if (destroyed) return;
 		if (effect === "attack") {
+			if (gearSwing !== undefined) {
+				gearSwing.attack();
+				return;
+			}
+			if (gearFolder !== undefined && avatar !== undefined) {
+				const now = os.clock();
+				triggerAttack(avatar);
+				swingMatchWeapon(avatar.model, PUNCH_SWING, PUNCH_RECOVER);
+				swingUntil = now + PUNCH_SWING + PUNCH_RECOVER;
+				trailUntil = now + PUNCH_SWING + 0.12;
+				setMatchTrails(gearTrails, true);
+				return;
+			}
 			weaponFx?.attack();
 			return;
 		}
@@ -394,13 +521,18 @@ export function createPreviewStage(): PreviewStage {
 			const now = os.clock();
 			// Give the existing gait controller a steady foot speed without moving the avatar off the turntable.
 			avatar.lastFoot = running ? CENTER.sub(FACING.mul(7 * (now - avatar.lastClock))) : CENTER;
-			drawAvatar(avatar, CENTER, FACING.X, FACING.Z, "normal", now);
+			drawAvatar(avatar, CENTER, FACING.X, FACING.Z, gearFolder !== undefined && now < swingUntil ? "punch" : "normal", now);
+			if (trailUntil > 0 && now >= trailUntil) {
+				trailUntil = 0;
+				setMatchTrails(gearTrails, false);
+			}
 		}
 		// Sweep the existing trail emitters behind the runner so Roblox can draw a trail from their motion.
 		const trailFoot = running ? CENTER.sub(FACING.mul(0.95 + 0.75 * math.sin(elapsed * 9))) : CENTER;
 		lookFx?.frame(dt, trailFoot, FACING);
 		outfitFx?.frame(dt, CENTER, FACING, running);
 		weaponFx?.frame(dt, running);
+		if (gearFolder !== undefined) updateGearCape(gearFolder, dt, running ? 30 : 0);
 
 		const camera = Workspace.CurrentCamera;
 		if (camera === undefined) return;
@@ -422,7 +554,9 @@ export function createPreviewStage(): PreviewStage {
 		const eye = focus.add(new Vector3(-math.sin(azimuth) * cameraDistance, cameraDistance * 0.18, -math.cos(azimuth) * cameraDistance));
 		const cameraPose = CFrame.lookAt(eye, focus);
 		const aspect = camera.ViewportSize.X / math.max(1, camera.ViewportSize.Y);
-		const offset = cameraPose.RightVector.mul(armored ? 0 : cameraDistance * math.tan(math.rad(FOV / 2)) * aspect * 0.32);
+		// Sideways camera shift that puts the lord at screenX (0.5 = centre). Default: 0 when armoured, else the fitting room's 0.34 framing.
+		const shift = screenX !== undefined ? (0.5 - screenX) * 2 : armored ? 0 : 0.32;
+		const offset = cameraPose.RightVector.mul(cameraDistance * math.tan(math.rad(FOV / 2)) * aspect * shift);
 		camera.CameraType = Enum.CameraType.Scriptable;
 		camera.FieldOfView = FOV;
 		let finalPose = cameraPose.add(offset).add(shakeOffset(dt));
@@ -465,23 +599,29 @@ export function createPreviewStage(): PreviewStage {
 			}
 		}
 		if (template !== undefined && isRig(template) && !destroyed) {
-			avatar = makeAvatar(template, folder, LORD_HEIGHT, charId);
+			baseTemplate = template;
+			baseOwned = owned;
+			buildBase();
 			refreshLook();
 			if (pending !== undefined) {
 				playEffect(pending);
 				pending = undefined;
 			}
-		} else if (!destroyed) {
-			warn("[試衣間] 無法載入 R15 主公模型");
+		} else {
+			if (!destroyed) warn("[試衣間] 無法載入 R15 主公模型");
+			if (owned) template?.Destroy();
 		}
-		if (owned) template?.Destroy();
 	});
 
 	return {
 		setLook(nextLook, nextClass, nextFit) {
+			// Identical look, class and fit: nothing to redraw (re-renders of the camp page do not flicker).
+			if (sameLook(look, nextLook) && nextClass === lordClass && sameFit(fit, nextFit)) return;
 			look = nextLook;
 			lordClass = nextClass;
 			fit = nextFit;
+			// Worn gear dyes and hides parts of the base avatar, so the new look goes on a fresh base (as applyGearPieces does).
+			if (gearPieces !== undefined) buildBase();
 			refreshLook();
 		},
 		setInferno(active) {
@@ -489,6 +629,13 @@ export function createPreviewStage(): PreviewStage {
 		},
 		setOutfit(nextOutfit) {
 			applyOutfit(nextOutfit);
+		},
+		setGearPieces(pieces, lordWeapon) {
+			applyGearPieces(pieces, lordWeapon);
+		},
+		setGear(id) {
+			const wanted = id !== undefined ? gearById(id) : undefined;
+			applyGearPieces(wanted !== undefined ? allPieces(wanted.id) : undefined, wanted?.weapon);
 		},
 		setWeapon(id) {
 			if (destroyed || id === weaponOverride) return;
@@ -524,6 +671,9 @@ export function createPreviewStage(): PreviewStage {
 		},
 		setView(view) {
 			azimuth = VIEW_ANGLE[view];
+		},
+		setScreenOffset(fractionX) {
+			screenX = fractionX;
 		},
 		rotate(deltaX) {
 			azimuth = (azimuth + deltaX * 0.008) % (2 * math.pi);

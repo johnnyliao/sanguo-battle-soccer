@@ -34,7 +34,7 @@ import {
 import { lineupFor, type LineupSlot } from "shared/teamBuilder";
 import { nextRank, rankByTier, rankFor, xpToNext } from "shared/rank";
 import { unlockedBetween, type Slot } from "shared/cosmetics";
-import { renderLookPage, type LookActions } from "./lookUi";
+import { renderLookPage, watchLookPreview, type LookActions, type LookSlot } from "./lookUi";
 import { OUTFIT_GEAR, parseOutfitId } from "shared/outfits";
 import { renderOutfitPage } from "./outfitUi";
 import { openLookPreview } from "./previewUi";
@@ -450,10 +450,22 @@ function optionGrid(
 ): void {
 	const title = slot === "class" ? "選擇流派" : slot === "weapon" ? "選擇武器" : "選擇大招";
 	text(parent, title, UDim2.fromScale(0.5, 0.06), UDim2.fromScale(0.4, 0.15));
-	campOptions(p, cls, slot).forEach((o, i) => {
+	// Options scroll inside a fixed box (three rows visible) so a long list never runs past the back button / screen bottom.
+	const options = campOptions(p, cls, slot);
+	const rows = math.max(3, math.ceil(options.size() / 3));
+	const scroller = new Instance("ScrollingFrame");
+	scroller.Size = UDim2.fromScale(0.6, 0.66);
+	scroller.Position = UDim2.fromScale(0.39, 0.22);
+	scroller.BackgroundTransparency = 1;
+	scroller.BorderSizePixel = 0;
+	scroller.ScrollBarThickness = 8;
+	scroller.ScrollingDirection = Enum.ScrollingDirection.Y;
+	scroller.CanvasSize = UDim2.fromScale(0, rows / 3);
+	scroller.Parent = parent;
+	options.forEach((o, i) => {
 		const col = i % 3;
 		const rowIdx = math.floor(i / 3);
-		const opt = bigButton(parent, "", UDim2.fromScale(0.185, 0.2), UDim2.fromScale(0.4 + col * 0.197, 0.23 + rowIdx * 0.22), o.locked === undefined ? PANEL : LOCKED_BG);
+		const opt = bigButton(scroller, "", UDim2.fromScale(0.31, 0.9 / rows), UDim2.fromScale(0.01 + col * 0.328, (rowIdx + 0.05) / rows), o.locked === undefined ? PANEL : LOCKED_BG);
 		if (o.selected) {
 			const stroke = new Instance("UIStroke");
 			stroke.Color = GOLD;
@@ -603,7 +615,7 @@ export function createStoryUi(
 	let classAttempt = 0;
 	let campSlot: CampSlot | undefined;
 	/** The appearance page (camp → 外觀): the slot whose parts are listed. */
-	let lookSlot: Slot = "helmet";
+	let lookSlot: LookSlot = "helmet";
 	/** Scripted scene on the dialog box (the recruit scene): its lines, the current one, and what runs when it ends. */
 	let scene: SceneLine[] | undefined;
 	let sceneIndex = 0;
@@ -712,6 +724,8 @@ export function createStoryUi(
 	// ---------- lord camp (from the stage map header; rebuilt on every profile change) ----------
 	const campScreen = screen(0.05, BG);
 	const lookScreen = screen(0.05, BG);
+	// The 3D preview of the lord lives in the look page only: created when it shows, destroyed when it is hidden by any path.
+	watchLookPreview(lookScreen);
 	const outfitScreen = screen(0.05, BG);
 
 	// ---------- stage map (rebuilt on every show) ----------
@@ -1317,6 +1331,10 @@ export function createStoryUi(
 			},
 			onPick: (slot, id) => {
 				const cmd: Command = { cmd: "cosmetic", slot, id };
+				remotes.Command.FireServer(cmd);
+			},
+			onGearPiece: (slot, id) => {
+				const cmd: Command = { cmd: "gearPiece", slot, id };
 				remotes.Command.FireServer(cmd);
 			},
 			onAuto: () => {

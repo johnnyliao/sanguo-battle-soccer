@@ -1,12 +1,9 @@
-import { COSMETICS, lookForTier, SLOT_NAME, SLOTS, type LookMap, type Slot } from "shared/cosmetics";
-import { LORD_CLASS_INFO, type LordClass } from "shared/game/data";
 import { LORD_CLASSES } from "shared/loadout";
+import { GEAR, gearById, parseGearId, TIER_INFO } from "shared/equipment";
 import { getRemotes } from "shared/net";
 import type { OutfitId } from "shared/outfits";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
-import { RANKS, rankByTier } from "shared/rank";
 import { canPickOutfit } from "./outfitGate";
-import { PART_ICON } from "./artIds";
 import type { AttackVariant } from "./bladeAttack";
 import { createGearTuner } from "./gearTuner";
 import { button, frame, GOLD, text } from "./hud";
@@ -21,25 +18,6 @@ const PANEL = Color3.fromRGB(21, 27, 38);
 const BUTTON = Color3.fromRGB(49, 60, 79);
 const SELECTED = Color3.fromRGB(121, 79, 32);
 const POINTER = Enum.UserInputType;
-
-interface Fit {
-	id: string;
-	depth: number;
-	offsetY: number;
-}
-
-function fitFor(id: string | undefined): Fit | undefined {
-	if (id === undefined) return undefined;
-	const template = ReplicatedStorage.FindFirstChild("LookMeshes")?.FindFirstChild(id);
-	if (template === undefined || !template.IsA("Model")) return undefined;
-	const depth = template.GetAttribute("FitDepth");
-	const offsetY = template.GetAttribute("FitOffsetY");
-	return {
-		id,
-		depth: typeIs(depth, "number") ? depth : string.sub(id, 1, 6) === "chest_" ? 1.04 : 1.2,
-		offsetY: typeIs(offsetY, "number") ? offsetY : string.sub(id, 1, 9) === "shoulder_" ? 0.38 : 0,
-	};
-}
 
 function action(parent: Instance, title: string, size: UDim2, position: UDim2, onClick: () => void): TextButton {
 	const control = button(parent, title, size, position, BUTTON);
@@ -83,20 +61,20 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		onClose();
 	};
 
-	let slot: Slot = "helmet";
-	let tier = 1;
-	let lordClass: LordClass = LORD_CLASSES[0];
-	let look = lookForTier(tier);
-	let fit: Fit | undefined;
 	let outfit: Outfit = "none";
+	/** The selected gear item (裝備), or undefined. Gear and outfits are mutually exclusive. */
+	let gearId: string | undefined;
+	const lordClass = LORD_CLASSES[0];
 	let running = false;
 	let pointer: InputObject | undefined;
 	let drag: ((x: number) => void) | undefined;
-	// Ownership from the profile. An outfit you do not own still previews; only 穿上出戰 needs ownership. Studio owns all.
+	// Ownership from the profile. An item you do not own still previews; only 穿上出戰 needs ownership. Studio owns all.
 	let ownedOutfits: OutfitId[] = [];
-	const ownsOutfit = (id: Outfit): boolean => {
+	let ownedGear: string[] = [];
+	const ownsItem = (id: string): boolean => {
 		if (RunService.IsStudio() || id === "none") return true;
-		return ownedOutfits.includes(id);
+		if (gearById(id) !== undefined) return ownedGear.includes(id);
+		return ownedOutfits.includes(id as OutfitId);
 	};
 
 	const startDrag = (input: InputObject, update: (x: number) => void): void => {
@@ -139,6 +117,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	const toggleOutfit = (id: Outfit): void => {
 		pointer = undefined;
 		drag = undefined;
+		gearId = undefined;
 		outfit = outfit === id ? "none" : id;
 		stage.setOutfit(outfit);
 		refreshMode();
@@ -158,6 +137,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		const id = gui.GetAttribute("DebugOutfit");
 		if (id === "none" || id === "inferno" || id === "lightning" || id === "gale") {
 			outfit = id;
+			gearId = undefined;
 			stage.setOutfit(outfit);
 			refreshMode();
 		}
@@ -182,28 +162,38 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	});
 	action(titleBar, "離開（F8）", UDim2.fromScale(0.19, 0.66), UDim2.fromScale(0.79, 0.15), close);
 
-	// Battle outfit: 穿上出戰 sends the previewed outfit ("none" takes it off) to the server (player attribute Outfit, session only).
+	// Battle outfit or gear: 穿上出戰 sends the previewed gear id, else the outfit id, else "none" (takes it off) to the server (player attributes Gear / Outfit, session only).
 	const OUTFIT_NAME: Record<Outfit, string> = { none: "無", inferno: "烈火將軍", lightning: "閃電將軍", gale: "虎風將軍" };
-	const savedOutfit = game.GetService("Players").LocalPlayer.GetAttribute("Outfit");
-	const equippedLabel = text(gui, `出戰外裝：${savedOutfit === "inferno" || savedOutfit === "lightning" || savedOutfit === "gale" ? OUTFIT_NAME[savedOutfit] : "無"}`, UDim2.fromScale(0.4, 0.04), UDim2.fromScale(0.01, 0.09));
+	const itemName = (id: string): string => {
+		const gear = gearById(id);
+		if (gear !== undefined) return gear.name;
+		if (id === "inferno" || id === "lightning" || id === "gale") return OUTFIT_NAME[id];
+		return "無";
+	};
+	const equippedLabel = text(gui, "出戰外裝：無", UDim2.fromScale(0.4, 0.04), UDim2.fromScale(0.01, 0.09));
 	equippedLabel.TextColor3 = GOLD;
 	equippedLabel.Name = "EquippedOutfit";
-	const equip = (id: Outfit): void => {
-		if (!ownsOutfit(id)) return;
-		getRemotes().SetOutfit.FireServer(id);
-		equippedLabel.Text = `出戰外裝：${OUTFIT_NAME[id]}`;
+	const showWorn = (id: string): void => {
+		equippedLabel.Text = `出戰外裝：${itemName(id)}`;
 	};
-	const equipButton = action(titleBar, "穿上出戰", UDim2.fromScale(0.12, 0.66), UDim2.fromScale(0.66, 0.15), () => equip(outfit));
+	// The label takes the profile's worn item (see applyProfile), which is always fetched when the preview opens.
+	let wornPending = true;
+	const sendEquip = (id: string): void => {
+		if (!ownsItem(id)) return;
+		getRemotes().SetOutfit.FireServer(id);
+		showWorn(id);
+	};
+	const equipButton = action(titleBar, "穿上出戰", UDim2.fromScale(0.12, 0.66), UDim2.fromScale(0.66, 0.15), () => sendEquip(gearId ?? outfit));
 	equipButton.Name = "EquipOutfit";
 	equipButton.TextColor3 = GOLD;
 	const unownedHint = text(gui, "預覽中，未擁有（可在營帳套裝頁取得）", UDim2.fromScale(0.4, 0.035), UDim2.fromScale(0.01, 0.135));
 	unownedHint.TextColor3 = GOLD;
 	unownedHint.Name = "UnownedHint";
 	unownedHint.Visible = false;
-	// QA hook: gui:SetAttribute("DebugEquip", "lightning"|"inferno"|"gale"|"none") equips that outfit for battle without clicking.
+	// QA hook: gui:SetAttribute("DebugEquip", "lightning"|"inferno"|"gale"|"none"|<gear id>) equips that outfit or gear for battle without clicking.
 	gui.GetAttributeChangedSignal("DebugEquip").Connect(() => {
 		const id = gui.GetAttribute("DebugEquip");
-		if (id === "none" || id === "inferno" || id === "lightning" || id === "gale") equip(id);
+		if (typeIs(id, "string") && (id === "none" || id === "inferno" || id === "lightning" || id === "gale" || gearById(id) !== undefined)) sendEquip(id);
 	});
 
 	const controls = frame(gui, UDim2.fromScale(0.65, 0.12), UDim2.fromScale(0, 0.88), PANEL, 0.1);
@@ -227,9 +217,9 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		stage.setRunning(running);
 		run.Text = running ? "停下" : "跑步";
 	});
-	const entrance = control(6, "進場", () => { if (outfit !== "none" || look.entrance !== undefined) stage.play("entrance"); });
-	const goal = control(7, "進球", () => { if (outfit !== "none" || look.goal !== undefined) stage.play("goal"); });
-	control(8, "普攻", () => { if (outfit !== "none") stage.play("attack"); });
+	const entrance = control(6, "進場", () => { if (outfit !== "none" || gearId !== undefined) stage.play("entrance"); });
+	const goal = control(7, "進球", () => { if (outfit !== "none" || gearId !== undefined) stage.play("goal"); });
+	control(8, "普攻", () => { if (outfit !== "none" || gearId !== undefined) stage.play("attack"); });
 	// QA hooks: gui:SetAttribute("DebugPlay", "attack"|"entrance"|"goal") plays that effect (set to "" first to repeat the same one);
 	// ("DebugAttackPhase", 0..1) freezes the attack animation at that phase, a negative number resumes it.
 	gui.GetAttributeChangedSignal("DebugPlay").Connect(() => {
@@ -262,36 +252,11 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	const gearTuner = createGearTuner(gui, stage);
 
 	const sidebar = frame(gui, UDim2.fromScale(0.34, 1), UDim2.fromScale(0.66, 0), PANEL, 0.03);
-	const classButtons = LORD_CLASSES.map((cls, index) => action(sidebar, LORD_CLASS_INFO[cls].name,
-		UDim2.fromScale(0.30, 0.055), UDim2.fromScale(0.025 + index * 0.325, 0.02), () => {
-			lordClass = cls;
-			refreshLook();
-		}));
-	const tierLabel = text(sidebar, "", UDim2.fromScale(0.52, 0.05), UDim2.fromScale(0.145, 0.09));
-	tierLabel.TextColor3 = GOLD;
-	const changeTier = (delta: number): void => {
-		tier = math.clamp(tier + delta, 1, RANKS.size());
-		look = lookForTier(tier);
-		refreshParts(true);
-	};
-	action(sidebar, "−", UDim2.fromScale(0.12, 0.05), UDim2.fromScale(0.025, 0.09), () => changeTier(-1));
-	action(sidebar, "＋", UDim2.fromScale(0.12, 0.05), UDim2.fromScale(0.665, 0.09), () => changeTier(1));
-	action(sidebar, "隨機搭配", UDim2.fromScale(0.17, 0.05), UDim2.fromScale(0.805, 0.09), () => {
-		look = {};
-		for (const target of SLOTS) {
-			const parts = COSMETICS.filter((part) => part.slot === target);
-			look[target] = parts[math.random(0, parts.size())]?.id;
-		}
-		refreshParts(true);
-	});
-
-	const tabs = SLOTS.map((target, index) => action(sidebar, SLOT_NAME[target], UDim2.fromScale(0.18, 0.049),
-		UDim2.fromScale(0.025 + (index % 5) * 0.195, 0.16 + math.floor(index / 5) * 0.058), () => {
-			slot = target;
-			refreshParts(true);
-		}));
+	const sidebarTitle = text(sidebar, "裝備", UDim2.fromScale(0.9, 0.05), UDim2.fromScale(0.05, 0.02));
+	sidebarTitle.TextColor3 = GOLD;
 	const list = new Instance("ScrollingFrame");
-	list.Position = UDim2.fromScale(0.025, 0.28);
+	list.Position = UDim2.fromScale(0.025, 0.1);
+	list.Size = UDim2.fromScale(0.95, 0.88);
 	list.BackgroundTransparency = 1;
 	list.BorderSizePixel = 0;
 	list.CanvasSize = new UDim2();
@@ -303,50 +268,56 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	layout.Padding = new UDim(0, 5);
 	layout.SortOrder = Enum.SortOrder.LayoutOrder;
 	layout.Parent = list;
-	const rows: { button: TextButton; id?: string }[] = [];
-	let shownSlot: Slot | undefined;
+	const emptyLabel = text(sidebar, "目前沒有裝備", UDim2.fromScale(0.9, 0.06), UDim2.fromScale(0.05, 0.1));
+	emptyLabel.Name = "NoGear";
+	emptyLabel.Visible = false;
+	const rows: { button: TextButton; id: string }[] = [];
+	let shownKey = "";
 
-	const fitPanel = frame(sidebar, UDim2.fromScale(0.95, 0.25), UDim2.fromScale(0.025, 0.74), PANEL, 0);
-	const slider = (key: "depth" | "offsetY", label: string, top: number, min: number, max: number): ((value: number) => void) => {
-		const caption = text(fitPanel, "", UDim2.fromScale(1, 0.16), UDim2.fromScale(0, top));
-		const track = frame(fitPanel, UDim2.fromScale(0.9, 0.13), UDim2.fromScale(0.05, top + 0.17), BUTTON, 0);
-		track.Active = true;
-		const thumb = frame(track, UDim2.fromScale(0.04, 1), new UDim2(), GOLD, 0);
-		thumb.AnchorPoint = new Vector2(0.5, 0);
-		const showValue = (value: number): void => {
-			caption.Text = `${label}  ${string.format("%.2f", value)}`;
-			thumb.Position = UDim2.fromScale(math.clamp((value - min) / (max - min), 0, 1), 0);
-		};
-		track.InputBegan.Connect((input) => {
-			if (fit === undefined) return;
-			const editing = fit;
-			const update = (x: number): void => {
-				if (fit !== editing || track.AbsoluteSize.X <= 0) return;
-				const ratio = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1);
-				const value = math.round((min + ratio * (max - min)) * 100) / 100;
-				if (editing[key] === value) return;
-				editing[key] = value;
-				showValue(value);
-				stage.setLook(look, lordClass, { ...editing });
-			};
-			startDrag(input, update);
-			if (pointer === input) update(input.Position.X);
-		});
-		return showValue;
-	};
-	const showDepth = slider("depth", "厚度 FitDepth", 0.01, 0.25, 3);
-	const showOffset = slider("offsetY", "高度 FitOffsetY", 0.34, -1, 1.5);
-	const copy = action(fitPanel, "複製數值至輸出", UDim2.fromScale(0.9, 0.23), UDim2.fromScale(0.05, 0.72), () => {
-		if (fit === undefined) return;
-		print(`local model = game.ReplicatedStorage.LookMeshes:FindFirstChild("${fit.id}")\nmodel:SetAttribute("FitDepth", ${fit.depth})\nmodel:SetAttribute("FitOffsetY", ${fit.offsetY})`);
-		copy.Text = "已印到輸出視窗";
-	});
-
-	function refreshLook(): void {
-		LORD_CLASSES.forEach((cls, index) => classButtons[index].BackgroundColor3 = lordClass === cls ? SELECTED : BUTTON);
-		refreshMode();
-		stage.setLook(look, lordClass, fit !== undefined ? { ...fit } : undefined);
+	// One button per gear item whose GearMeshes.<id>_set exists right now, in GEAR order. Called again when a set appears.
+	function rebuildGearRows(): void {
+		const meshes = ReplicatedStorage.FindFirstChild("GearMeshes");
+		const available = GEAR.filter((gear) => meshes?.FindFirstChild(`${gear.id}_set`) !== undefined);
+		const key = available.map((gear) => gear.id).join(",");
+		if (key === shownKey) return;
+		shownKey = key;
+		rows.forEach((row) => row.button.Destroy());
+		rows.clear();
+		for (const gear of available) {
+			const row = action(list, gear.name, new UDim2(1, -8, 0, 36), new UDim2(), () => clickGear(gear.id));
+			row.TextColor3 = TIER_INFO[gear.tier].color;
+			row.LayoutOrder = rows.size();
+			rows.push({ button: row, id: gear.id });
+		}
+		emptyLabel.Visible = rows.size() === 0;
+		refreshGear();
 	}
+
+	function refreshGear(): void {
+		rows.forEach((row) => row.button.BackgroundColor3 = row.id === gearId ? SELECTED : BUTTON);
+	}
+
+	/** Wears gear `id` on the preview (undefined takes it off) and drops any outfit. */
+	const chooseGear = (id: string | undefined): void => {
+		pointer = undefined;
+		drag = undefined;
+		gearId = id;
+		outfit = "none";
+		stage.setGear(id);
+		refreshMode();
+	};
+	// Clicking the selected item takes it off.
+	const clickGear = (id: string): void => chooseGear(gearId === id ? undefined : id);
+	// QA hook: gui:SetAttribute("DebugGear", <gear id> | "none") selects it like a click (clicking the selected one takes it off).
+	gui.GetAttributeChangedSignal("DebugGear").Connect(() => {
+		const id = gui.GetAttribute("DebugGear");
+		if (id === "none") chooseGear(undefined);
+		else if (typeIs(id, "string") && parseGearId(id) !== undefined) clickGear(id);
+	});
+	// A gear set added to ReplicatedStorage while the preview is open shows up in the list by itself.
+	connections.push(ReplicatedStorage.DescendantAdded.Connect((descendant) => {
+		if (string.sub(descendant.Name, -4) === "_set") rebuildGearRows();
+	}));
 
 	function refreshMode(): void {
 		const armored = outfit !== "none";
@@ -356,7 +327,8 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		titleBar.Size = UDim2.fromScale(width, 0.08);
 		controls.Size = UDim2.fromScale(width, 0.12);
 		dragArea.Size = UDim2.fromScale(armored ? 1 : 0.66, 0.8);
-		unownedHint.Visible = !ownsOutfit(outfit);
+		unownedHint.Visible = !ownsItem(gearId ?? outfit);
+		unownedHint.Text = gearId !== undefined ? "預覽中，未擁有（通關關卡可能掉落）" : "預覽中，未擁有（可在營帳套裝頁取得）";
 		title.Text = outfit === "inferno" ? "烈火戰神" : outfit === "lightning" ? "閃電將軍" : outfit === "gale" ? "虎風將軍" : "外觀試衣間";
 		infernoButton.Text = outfit === "inferno" ? "返回原搭配" : "烈火戰神";
 		infernoButton.BackgroundColor3 = outfit === "inferno" ? SELECTED : BUTTON;
@@ -364,59 +336,21 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		lightningButton.BackgroundColor3 = outfit === "lightning" ? SELECTED : BUTTON;
 		galeButton.Text = outfit === "gale" ? "返回原搭配" : "虎風將軍";
 		galeButton.BackgroundColor3 = outfit === "gale" ? SELECTED : BUTTON;
-		entrance.BackgroundTransparency = armored || look.entrance !== undefined ? 0.15 : 0.65;
-		goal.BackgroundTransparency = armored || look.goal !== undefined ? 0.15 : 0.65;
-	}
-
-	function refreshParts(resetScroll: boolean): void {
-		const currentId = look[slot];
-		if (fit?.id !== currentId) fit = fitFor(currentId);
-		fitPanel.Visible = fit !== undefined;
-		list.Size = UDim2.fromScale(0.95, fit === undefined ? 0.7 : 0.45);
-		if (fit !== undefined) {
-			showDepth(fit.depth);
-			showOffset(fit.offsetY);
-			copy.Text = "複製數值至輸出";
-		}
-		tierLabel.Text = `階級 ${tier} · ${rankByTier(tier).name}`;
-		SLOTS.forEach((target, index) => tabs[index].BackgroundColor3 = target === slot ? SELECTED : BUTTON);
-		if (shownSlot !== slot) {
-			shownSlot = slot;
-			rows.forEach((row) => row.button.Destroy());
-			rows.clear();
-			const addRow = (label: string, id?: string): void => {
-				const row = action(list, "", new UDim2(1, -8, 0, 42), new UDim2(), () => {
-					look = { ...look, [slot]: id };
-					refreshParts(false);
-				});
-				row.LayoutOrder = rows.size();
-				rows.push({ button: row, id });
-				const icon = id !== undefined ? PART_ICON[id] : undefined;
-				if (icon !== undefined) {
-					const image = new Instance("ImageLabel");
-					image.BackgroundTransparency = 1;
-					image.Image = icon;
-					image.Size = UDim2.fromOffset(36, 36);
-					image.Position = UDim2.fromOffset(5, 3);
-					image.Parent = row;
-				}
-				const caption = text(row, label, new UDim2(1, -52, 0, 27), UDim2.fromOffset(46, 7));
-				caption.TextXAlignment = Enum.TextXAlignment.Left;
-			};
-			addRow("不穿");
-			for (const cosmetic of COSMETICS) {
-				if (cosmetic.slot === slot) addRow(cosmetic.name, cosmetic.id);
-			}
-		}
-		rows.forEach((row) => row.button.BackgroundColor3 = currentId === row.id ? SELECTED : BUTTON);
-		if (resetScroll) list.CanvasPosition = Vector2.zero;
-		refreshLook();
+		entrance.BackgroundTransparency = armored || gearId !== undefined ? 0.15 : 0.65;
+		goal.BackgroundTransparency = armored || gearId !== undefined ? 0.15 : 0.65;
+		refreshGear();
 	}
 
 	// Ownership: read the profile once, then follow ProfileChanged (a purchase or an unlock while the preview is open).
 	const profileRemotes = getProfileRemotes();
 	const applyProfile = (p: Profile): void => {
 		ownedOutfits = p.outfits.owned;
+		ownedGear = p.gear.owned;
+		// The worn label shows the profile's chest piece (or the worn outfit) once, when the profile first arrives.
+		if (wornPending) {
+			wornPending = false;
+			showWorn(p.gear.pieces?.chest ?? p.outfits.wear ?? "none");
+		}
 		if (!closed) refreshMode();
 	};
 	connections.push(profileRemotes.ProfileChanged.OnClientEvent.Connect((p: unknown) => applyProfile(p as Profile)));
@@ -425,6 +359,8 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		if (ok && !closed) applyProfile(result as Profile);
 	});
 
-	refreshParts(true);
+	stage.setLook({}, lordClass);
+	rebuildGearRows();
+	refreshMode();
 	return close;
 }
