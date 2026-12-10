@@ -1,0 +1,92 @@
+// Sword attack of collectible gear: the procedural forehand slash of bladePose.ts on the lord's own body. The blade weld never
+// moves (the sword stays in the fist as held at rest); the arm, wrist and body carry it. An earlier version turned the blade
+// inside the fist over the stock clip, which ended in a reversed grip.
+import { createBladePose } from "./bladePose";
+import type { AvatarView } from "./avatars";
+import { createLegendSlash } from "./gearLegendFx";
+import { TIER_INFO, type GearDef } from "shared/equipment";
+
+const RunService = game.GetService("RunService");
+
+/** bladePose attributes of a gear sword (blade along +Y, cutting edge +X) and its pace. A weapon template may override each one. */
+const DEFAULTS = new Map<string, AttributeValue>([
+	["BladeDir", new Vector3(0, 1, 0)],
+	["EdgeDir", new Vector3(1, 0, 0)],
+	["BladeEnd", new Vector3(0, 0.5, 0)],
+	["SlashWindupEnd", 0.12],
+	["SlashMid", 0.18],
+	["SlashImpact", 0.22],
+	["SlashHitstopEnd", 0.265],
+	["SlashFollowEnd", 0.4],
+	["SlashTotal", 0.95], // slow recovery only: the blade rolls about 125 degrees back to rest, faster than this it visibly snaps
+	// Found by a scan on the player body: wrist swing at most 25 degrees, the cutting edge leads the whole strike.
+	["SlashBladeLagPow", 0.9],
+	["SlashBladeF", new Vector3(-60, -5, 0)],
+	["SlashBladeR", new Vector3(-30, 0, 0)],
+]);
+
+export interface GearSwing {
+	attack(): void;
+}
+
+/**
+ * Stands a gear-wearing lord on his feet. makeAvatar takes the sole from the model's bounding box, which is about a stud too
+ * high on a player's own body, so the boots sank into the grass; the Humanoid's HipHeight is exact. Outfits keep the old value.
+ */
+export function standOnFeet(v: AvatarView): void {
+	const hip = v.model.FindFirstChildOfClass("Humanoid")?.HipHeight ?? 0;
+	if (hip > 0) v.footOffset = math.max(v.footOffset, hip + v.root.Size.Y / 2);
+}
+
+/**
+ * Sets up the attack of a sword gear worn by `v` (call after attachGearWeapon / initMatchWeapon; `trails` are then switched by
+ * the slash). Cleans itself up with the weapon. Undefined for other weapons: they keep the stock attack.
+ */
+export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): GearSwing | undefined {
+	if (gear.weapon !== "sword") return undefined;
+	const weld = v.model.FindFirstChild("Weapon")?.FindFirstChild("WeaponGrip", true);
+	const blade = weld?.Parent;
+	if (weld === undefined || !weld.IsA("Weld") || blade === undefined || !blade.IsA("BasePart")) return undefined;
+	for (const [name, value] of DEFAULTS) {
+		if (blade.GetAttribute(name) === undefined) blade.SetAttribute(name, value);
+	}
+	// The trail covers the blade (guard to tip) as a ribbon in the tier colour.
+	for (const t of trails) {
+		const a0 = t.Attachment0;
+		const a1 = t.Attachment1;
+		if (a0 === undefined || a1 === undefined) continue;
+		a0.Position = weld.C1.Position.Lerp(a1.Position, 0.35);
+		t.FaceCamera = false;
+		t.Lifetime = 0.22;
+		t.Color = new ColorSequence(TIER_INFO[gear.tier].color, new Color3(1, 1, 1));
+		t.Transparency = new NumberSequence([new NumberSequenceKeypoint(0, 0.2), new NumberSequenceKeypoint(1, 1)]);
+	}
+	// Legendary: the crescent takes the place of the ribbon.
+	const slash = gear.tier === 4 ? createLegendSlash(v.model, blade, weld.C1.Position) : undefined;
+	const pose = createBladePose(v.model, blade, weld, blade, {
+		onSlash: (active) => {
+			for (const t of trails) t.Enabled = active && slash === undefined;
+			if (active) slash?.begin();
+			else slash?.stop();
+		},
+	});
+	v.noAttackClip = true;
+	const conn = RunService.RenderStepped.Connect((dt) => {
+		if (weld.IsDescendantOf(game)) {
+			// Studio QA: Workspace.DebugFxHold = seconds after the start of a strike at which a legendary slash freezes.
+			const hold = RunService.IsStudio() && slash !== undefined && slash.age() < 10 ? game.Workspace.GetAttribute("DebugFxHold") : undefined;
+			const step = typeIs(hold, "number") && slash !== undefined ? math.clamp(hold - slash.age(), 0, dt) : dt;
+			pose.update(step);
+			slash?.step(step);
+			return;
+		}
+		conn.Disconnect();
+		pose.destroy();
+		slash?.destroy();
+	});
+	return {
+		attack() {
+			pose.play();
+		},
+	};
+}

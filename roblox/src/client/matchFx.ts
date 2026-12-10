@@ -1,5 +1,6 @@
 // In-match effect director: owns the effect root folder, the per-general effect modules (matchShu / matchWei / matchWu),
 // and the generic combat feedback (hit sparks, knockdown dust, attack slashes). Fed with sim events and snapshot zones.
+import { legendHit } from "./gearLegendFx";
 import type { SimEventLite, SnapZone } from "shared/net";
 import { colorOf } from "./actor";
 import * as fx from "./fx";
@@ -15,6 +16,14 @@ const Workspace = game.GetService("Workspace");
 /** At most this many generic hit effects per HIT_WINDOW seconds (a brawl must not flood the scene). */
 const HIT_BUDGET = 6;
 const HIT_WINDOW = 0.25;
+/** Slash flipbook used for characters that have no "<char>.slash" sheet of their own (drawn in the attacker's colour). */
+const SLASH_STAND_IN: Record<string, string> = {
+	zhaoyun: "machao",
+	xuchu: "zhangliao",
+	sunce: "zhangliao",
+	zhenji: "xiaoqiao",
+	sunquan: "caocao",
+};
 
 export class MatchFx {
 	private c: MatchCtx;
@@ -139,14 +148,22 @@ export class MatchFx {
 			return;
 		}
 		if (this.allowHit()) {
-			const col = colorOf(c.charOf(idx));
-			sheet(`${c.charOf(idx)}.slash`, higher(me, 4.5).add(c.facing(idx).mul(3.5)), 7, 0.3, col);
+			const id = c.charOf(idx);
+			const col = colorOf(id);
+			// The slash shows 0.05 s after the swing starts, so it lands with the hit; its place is taken when it appears.
+			task.delay(0.05, () => {
+				const pos = higher(c.foot(idx), 4.5).add(c.facing(idx).mul(3.5));
+				if (!sheet(`${id}.slash`, pos, 7, 0.3, col)) {
+					const alt = SLASH_STAND_IN[id];
+					if (alt !== undefined) sheet(`${alt}.slash`, pos, 7, 0.3, col);
+				}
+			});
 		}
 		c.trails(idx, 0.4);
 	}
 
-	/** Victim feedback for every hit, not counted in the hit budget: red flash, damage number and knock dust. */
-	private hitFeedback(attacker: number, victim: number, damage: number): void {
+	/** Victim feedback for every hit, not counted in the hit budget: red flash and damage number. Returns the knock direction (XZ). */
+	private hitFeedback(attacker: number, victim: number, damage: number): Vector3 {
 		const c = this.c;
 		const vf = c.foot(victim);
 		const af = c.foot(attacker);
@@ -163,16 +180,17 @@ export class MatchFx {
 		}
 		flashVictim(c.model(victim));
 		damageNumber(c.chest(victim).add(new Vector3(0, 2, 0)), dx, dz, damage);
-		knockDust(vf, dx, dz);
+		return new Vector3(dx, 0, dz);
 	}
 
 	private hit(e: SimEventLite): void {
 		const attacker = en(e, "attackerIdx");
 		const victim = en(e, "victimIdx");
-		this.hitFeedback(attacker, victim, en(e, "damage"));
+		const dir = this.hitFeedback(attacker, victim, en(e, "damage"));
 		if (!this.allowHit()) return;
 		const kind = e["kind"] as string | undefined;
 		const c = this.c;
+		knockDust(c.foot(victim), dir.X, dir.Z);
 		const col = colorOf(c.charOf(attacker));
 		const p = c.chest(victim);
 		const back = c.facing(attacker).mul(1.2);
@@ -187,6 +205,7 @@ export class MatchFx {
 			hitSpark(p.sub(back), WHITE, 0.8);
 			shakeNear(c, p, 0.2, 0.12);
 		}
+		if (kind !== "special") legendHit(c.model(attacker), p.sub(back.mul(0.4)).add(new Vector3(0, 0.5, 0)));
 	}
 
 	private down(e: SimEventLite): void {

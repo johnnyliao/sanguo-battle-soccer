@@ -30,7 +30,16 @@ import {
 	parseLordClass,
 	specialIconKey,
 } from "shared/loadout";
+import {
+	allPieces,
+	GEAR_PIECE_SLOTS,
+	gearById,
+	parseGearId,
+	parseGearPieceSlot,
+	type GearPieces,
+} from "shared/equipment";
 import { loadProfile, updateProfile } from "./profile";
+import { debugTeams } from "./debugHook";
 import { applyMatchProgress, OUTFIT_GEAR, parseOutfitId, type OutfitId } from "shared/outfits";
 import { MatchInstance, type MatchHuman } from "./matchInstance";
 import { getPartyLeader, getPartyMembers } from "./partyService";
@@ -56,6 +65,34 @@ function canWearOutfit(player: Player, outfit: OutfitId): boolean {
 	return loadProfile(player).outfits.owned.includes(outfit);
 }
 
+/** Studio may wear every gear item; a live game needs ownership. */
+function canWearGear(player: Player, id: string): boolean {
+	return RunService.IsStudio() || loadProfile(player).gear.owned.includes(id);
+}
+
+/** The gear pieces the player wears: the saved ones that exist and that he may wear. undefined when none. */
+function wornPieces(player: Player): GearPieces | undefined {
+	const saved = loadProfile(player).gear.pieces ?? {};
+	const out: GearPieces = {};
+	let any = false;
+	for (const slot of GEAR_PIECE_SLOTS) {
+		const id = saved[slot];
+		if (id !== undefined && gearById(id) !== undefined && canWearGear(player, id)) {
+			out[slot] = id;
+			any = true;
+		}
+	}
+	return any ? out : undefined;
+}
+
+/** Puts the gear pieces on the player's lord (a general never wears gear). Weapon, stats and type are not changed. */
+function applyGearPieces(setup: Setup, humanIdx: number, state: GameState, pieces: GearPieces): void {
+	const lord = state.players.find((sp) => sp.idx === humanIdx);
+	const human = setup.players.find((sp) => sp.idx === humanIdx);
+	if (lord?.weapon === undefined || human === undefined) return;
+	human.gearPieces = pieces;
+}
+
 /**
  * The outfit the lord wears in a match: the session attribute "Outfit" (set by SetOutfit), else the saved wear, else
  * (Studio only) Workspace.DebugOutfit. Applied only when the player may wear it.
@@ -63,6 +100,13 @@ function canWearOutfit(player: Player, outfit: OutfitId): boolean {
 function applyOutfit(setup: Setup, player: Player, humanIdx: number, state: GameState): void {
 	let value = parseOutfitId(player.GetAttribute("Outfit"));
 	if (value === undefined) value = loadProfile(player).outfits.wear;
+	if (value === undefined || !canWearOutfit(player, value)) {
+		const pieces = wornPieces(player);
+		if (pieces !== undefined) {
+			applyGearPieces(setup, humanIdx, state, pieces);
+			return;
+		}
+	}
 	if (value === undefined && RunService.IsStudio()) {
 		value = parseOutfitId(game.GetService("Workspace").GetAttribute("DebugOutfit"));
 	}
@@ -88,18 +132,33 @@ function applyOutfit(setup: Setup, player: Player, humanIdx: number, state: Game
 	}
 }
 
-/** "none" takes the outfit off; an outfit id puts it on. Owned outfits are written to the save (wear). */
+/** "none" takes everything off; an outfit id or a gear id puts it on (one at a time). A gear id wears that item on every
+ *  gear slot (saved as gear.pieces). Owned outfits are saved as worn. */
 remotes.SetOutfit.OnServerEvent.Connect((player, raw) => {
 	if (raw === "none") {
 		player.SetAttribute("Outfit", undefined);
 		updateProfile(player, (p) => {
 			p.outfits.wear = undefined;
+			p.gear.pieces = {};
+		});
+		return;
+	}
+	const gearId = parseGearId(raw);
+	if (gearId !== undefined) {
+		if (!canWearGear(player, gearId)) return;
+		player.SetAttribute("Outfit", undefined);
+		updateProfile(player, (p) => {
+			p.outfits.wear = undefined;
+			p.gear.pieces = allPieces(gearId);
 		});
 		return;
 	}
 	const id = parseOutfitId(raw);
 	if (id === undefined || !canWearOutfit(player, id)) return;
 	player.SetAttribute("Outfit", id);
+	updateProfile(player, (p) => {
+		p.gear.pieces = {};
+	});
 	if (loadProfile(player).outfits.owned.includes(id)) {
 		updateProfile(player, (p) => {
 			p.outfits.wear = id;
@@ -199,8 +258,11 @@ function partyNotice(player: Player, msg: string): void {
 	getPartyRemotes().PartyNotice.FireClient(player, msg);
 }
 
-function startQuick(player: Player, home: Country): void {
-	const away = pickAway(home);
+function startQuick(player: Player, homeIn: Country): void {
+	// Studio debug: DebugTeams = "shu,wei" picks both countries (see debugHook.ts).
+	const dbgTeams = debugTeams();
+	const home = dbgTeams !== undefined ? dbgTeams[0] : homeIn;
+	const away = dbgTeams !== undefined ? dbgTeams[1] : pickAway(home);
 	const seed = newSeed();
 	const state = createInitialState({ seed, teams: [getTeam(home), getTeam(away)] }, SIZE_PARAMS);
 	const setup = buildSetup(state, home, away, HUMAN_IDX, "quick", undefined, COUNTRY_INFO[away].name);
@@ -512,13 +574,16 @@ function cosmetic(player: Player, rawSlot: unknown, rawId: unknown): void {
 		warn(`[profile] cosmetic rejected ${player.Name} ${slot} ${id}`);
 		return;
 	}
+	// A cosmetic part on a gear slot replaces the gear piece there.
+	const pieceSlot = parseGearPieceSlot(slot);
 	updateProfile(player, (q) => {
 		if (q.cosmetics === undefined) q.cosmetics = { auto: true, picks: {} };
 		q.cosmetics.picks[slot] = id;
+		if (pieceSlot !== undefined && q.gear.pieces !== undefined) q.gear.pieces[pieceSlot] = undefined;
 	});
 }
 
-/** "自動穿最新": auto on and every hand pick cleared. Outside stories. */
+/** "自動穿最新": auto on and every hand pick cleared, and no gear pieces worn. Outside stories. */
 function cosmeticAuto(player: Player): void {
 	if (storyRunning(player)) {
 		warn(`[profile] cosmeticAuto ignored, story match running: ${player.Name}`);
@@ -526,6 +591,36 @@ function cosmeticAuto(player: Player): void {
 	}
 	updateProfile(player, (q) => {
 		q.cosmetics = { auto: true, picks: {} };
+		q.gear.pieces = {};
+	});
+}
+
+/** Wears one collectible gear piece on a slot (id "none" takes that piece off). Owned or Studio only. Outside stories. */
+function gearPiece(player: Player, rawSlot: unknown, rawId: unknown): void {
+	const slot = parseGearPieceSlot(rawSlot);
+	if (slot === undefined || !typeIs(rawId, "string")) {
+		warn(`[profile] gearPiece rejected from ${player.Name}`);
+		return;
+	}
+	const raw: string = rawId;
+	if (storyRunning(player)) {
+		warn(`[profile] gearPiece ignored, story match running: ${player.Name}`);
+		return;
+	}
+	if (raw === "none") {
+		updateProfile(player, (q) => {
+			if (q.gear.pieces !== undefined) q.gear.pieces[slot] = undefined;
+		});
+		return;
+	}
+	const id = parseGearId(raw);
+	if (id === undefined || !canWearGear(player, id)) {
+		warn(`[profile] gearPiece rejected ${player.Name} ${slot} ${raw}`);
+		return;
+	}
+	updateProfile(player, (q) => {
+		if (q.gear.pieces === undefined) q.gear.pieces = {};
+		q.gear.pieces[slot] = id;
 	});
 }
 
@@ -584,6 +679,8 @@ remotes.Command.OnServerEvent.Connect((player, raw) => {
 		cosmetic(player, r.slot, r.id);
 	} else if (r.cmd === "cosmeticAuto") {
 		cosmeticAuto(player);
+	} else if (r.cmd === "gearPiece") {
+		gearPiece(player, r.slot, r.id);
 	} else if (r.cmd === "leaveMatch") {
 		leaveMatch(player);
 	}

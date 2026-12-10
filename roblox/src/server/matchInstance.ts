@@ -5,6 +5,7 @@ import { computeAIInputs, createAIState, type AIState } from "shared/game/ai";
 import { attackDir, autoPkOrders, step, type GameState, type InputFrame } from "shared/game/sim";
 import { getRemotes, SNAPSHOT_EVERY, TICK_RATE, type Setup, type SimEventLite, type TutorialStep } from "shared/net";
 import { TUTORIAL_STAGE_ID } from "shared/story";
+import { applyDebugHook } from "./debugHook";
 import { buildSnapshot } from "./snapshot";
 
 const TICK_DT = 1 / TICK_RATE;
@@ -356,6 +357,8 @@ export class MatchInstance {
 			}
 		}
 
+		// Studio-only debug hook (DebugAct / DebugFreezeAI); does nothing outside Studio.
+		applyDebugHook(s, inputs, this.humans.map((h) => h.idx));
 		step(s, inputs);
 		// Story: the kickoff after a goal starts with the human's team's specials ready.
 		if (this.story && wasGoal && s.match.phase === "kickoff") this.readyHumanTeamSpecials();

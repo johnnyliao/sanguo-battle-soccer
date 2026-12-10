@@ -4,6 +4,8 @@ import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/l
 import { RAW_CHARACTERS } from "shared/game/data";
 import { LORD_MAX_LEVEL } from "shared/rank";
 import { cosmeticDef, SLOTS, type CosmeticsSave } from "shared/cosmetics";
+import { isCreator } from "shared/creator";
+import { GEAR, sanitizeGear } from "shared/equipment";
 import { OUTFIT_IDS, sanitizeOutfits, type OutfitsSave } from "shared/outfits";
 import { chooseClassGear, LORD_CLASSES } from "shared/loadout";
 import { clearedKey, isStarterFor, LAST_STAGE_ID, STARTERS, TUTORIAL_STAGE_ID } from "shared/story";
@@ -73,6 +75,7 @@ function copyProfile(p: Profile): Profile {
 		owned: { weapons: [...p.owned.weapons], specials: [...p.owned.specials] },
 		loadout: { ...p.loadout },
 		cosmetics: p.cosmetics === undefined ? undefined : { auto: p.cosmetics.auto, picks: { ...p.cosmetics.picks } },
+		gear: { owned: [...p.gear.owned], pieces: p.gear.pieces === undefined ? undefined : { ...p.gear.pieces } },
 		outfits: {
 			owned: [...p.outfits.owned],
 			wear: p.outfits.wear,
@@ -158,6 +161,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		lordWeapon: parseLordWeapon(r.lordWeapon),
 		cosmetics: sanitizeCosmetics(r.cosmetics),
 		outfits: sanitizeOutfits(r.outfits),
+		gear: sanitizeGear(r.gear),
 	};
 	settleLoadout(p);
 	return p;
@@ -311,6 +315,29 @@ function syncLordAttributes(player: Player, p: Profile): void {
 	player.SetAttribute("LordClass", p.lordClass);
 }
 
+/** The creator owns every item: general weapons and specials, outfits, gear. Runs at each load, so new items are included. */
+function applyCreatorGrant(player: Player, p: Profile): void {
+	if (!isCreator(player)) return;
+	let added = 0;
+	const grant = <T extends string>(list: T[], id: T): void => {
+		if (list.includes(id)) return;
+		list.push(id);
+		added++;
+	};
+	for (const d of RAW_CHARACTERS) {
+		grant(p.owned.specials, d.id);
+		grant(p.owned.weapons, d.id);
+	}
+	for (const w of ["lord_sword", "lord_spear", "lord_fan"]) grant(p.owned.weapons, w);
+	for (const sp of ["whirl", "dragonspear", "featherfan"]) grant(p.owned.specials, sp);
+	for (const id of OUTFIT_IDS) grant(p.outfits.owned, id);
+	for (const g of GEAR) grant(p.gear.owned, g.id);
+	if (added === 0) return;
+	dirty.add(player);
+	remotes.ProfileChanged.FireClient(player, p);
+	print(`[profile] creator grant ${player.Name} +${added}`);
+}
+
 /**
  * Studio only: a Player with attribute DebugGrantAll = true gets every general's charId in owned.specials and owned.weapons.
  * The attribute is cleared, then the change is marked dirty and pushed to the client like any other change.
@@ -404,6 +431,7 @@ export function loadProfile(player: Player): Profile {
 	applyDebugQuickStart(player, fetched.profile);
 	cache.set(player, fetched.profile);
 	syncLordAttributes(player, fetched.profile);
+	applyCreatorGrant(player, fetched.profile);
 	applyDebugGrant(player, fetched.profile);
 	applyDebugLordLevel(player, fetched.profile);
 	return fetched.profile;

@@ -2,6 +2,7 @@
 import type { LordClass } from "shared/game/data";
 import type { LordWeapon } from "shared/net";
 import type { CosmeticsSave } from "shared/cosmetics";
+import { emptyGear, type GearSave } from "shared/equipment";
 import { defaultOutfitsSave, type OutfitsSave } from "shared/outfits";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
@@ -41,6 +42,8 @@ export interface Profile {
 	cosmetics?: CosmeticsSave;
 	/** Outfits (套裝): owned, worn, and progress toward unowned ones. */
 	outfits: OutfitsSave;
+	/** Collectible gear (裝備): owned item ids and the worn one. */
+	gear: GearSave;
 	/** Old save field (version 1). Read only by the migration; nothing writes it any more. */
 	lordWeapon?: LordWeapon;
 }
@@ -63,6 +66,7 @@ export function defaultProfile(): Profile {
 		loadout: {},
 		cosmetics: { auto: true, picks: {} },
 		outfits: defaultOutfitsSave(),
+		gear: emptyGear(),
 	};
 }
 

@@ -143,6 +143,12 @@ export function makeProp(name: string, kind: string, color: Color3, footOffset: 
 		prop = { model: m, seat, lift: boxSize.Y / 2 - boxCF.Position.Y, real: true };
 	} else {
 		prop = buildStandIn(kind, color, footOffset);
+		if (scale !== 1) {
+			// Stand-ins scale about their pivot (ground stays at 0). The rider seat scales with the body but keeps footOffset.
+			prop.model.ScaleTo(scale);
+			const s = prop.seat;
+			prop.seat = new Vector3(s.X * scale, (s.Y - footOffset) * scale + footOffset, s.Z * scale);
+		}
 	}
 	prop.model.Parent = fx.getParent();
 	return prop;

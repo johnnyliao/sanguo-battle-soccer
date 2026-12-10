@@ -3,6 +3,7 @@
 // and render the snapshots they receive.
 import type { LordClass } from "shared/game/data";
 import type { LookMap, Slot } from "shared/cosmetics";
+import type { GearPieces, GearPieceSlot } from "shared/equipment";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
@@ -60,6 +61,8 @@ export type Command =
 	| { cmd: "cosmetic"; slot: Slot; id: string }
 	/** Turns auto on and clears every hand pick ("自動穿最新"). Refused during a story match. */
 	| { cmd: "cosmeticAuto" }
+	/** Wears one collectible gear piece on a slot (id = gear id, or "none" = take that piece off). Refused during a story match. */
+	| { cmd: "gearPiece"; slot: GearPieceSlot; id: string }
 	/** 離開比賽回大廳：伺服器結束該玩家的比賽並清掉玩家屬性 InMatch。 */
 	| { cmd: "leaveMatch" };
 
@@ -84,6 +87,7 @@ export interface SetupPlayer {
 	rankTier?: number; // only on the lord (story): rank tier 1..11 (shared/rank.ts), drives the gear look and title
 	lordClass?: string; // only on the lord (story): class (流派), drives the gear colours
 	look?: LookMap; // only on the lord (story): the cosmetic parts worn (shared/cosmetics.ts resolveLook)
+	gearPieces?: GearPieces; // only on a lord: collectible gear pieces worn per slot (shared/equipment.ts); never together with outfit
 	outfit?: string; // Studio dev switch only (Workspace attribute DebugOutfit): full outfit "lightning" | "inferno" | "gale" worn by the human
 }
 

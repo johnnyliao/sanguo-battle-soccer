@@ -4,12 +4,13 @@ import { Country, SetupPlayer, Setup, SimEventLite, SnapBall, SnapPlayer, Snapsh
 import { buildPitchLayer, colourOf } from "./world";
 import { focusLord, setCameraPitch } from "./camera";
 import { SPRITES, SpriteSheet, animFor } from "./sprites";
-import { AvatarView, drawAvatar, getAvatarTemplate, makeAvatar, triggerAttack, triggerSpecial } from "./avatars";
+import { AvatarView, HITSTOP_SECONDS, PUNCH_RECOVER, TACKLE_RECOVER, drawAvatar, getAvatarTemplate, hitStop, makeAvatar, triggerAttack, triggerSpecial } from "./avatars";
 import { MatchFx } from "./matchFx";
 import * as sfx from "./sfx";
 import { cheer } from "./worldCrowd";
 import type { MatchCtx } from "./matchUtil";
 import { initMatchWeapon, setMatchTrails, swingMatchWeapon } from "./matchWeapons";
+import { pauseWeaponPose } from "./weaponPose";
 import { makeStaminaBar, StaminaBar } from "./staminaBar";
 import { applyLook } from "./rankGear";
 import { createLookFx, type LookFx } from "./lookFx";
@@ -22,6 +23,11 @@ import { createInfernoMatchFx, type InfernoMatchFx } from "./infernoPreviewFx";
 import { createGaleFx } from "./galeFx";
 import { handModeFor, weaponFor } from "./warlordWeapons";
 import { createWeaponFx, hideNativeWeapon, type WeaponFx } from "./weaponFx";
+import { isLordId } from "./animIds";
+import { gearById } from "shared/equipment";
+import { outlineMarker } from "./gearLegendFx";
+import { createGearSwing, standOnFeet, type GearSwing } from "./gearSwing";
+import { attachGearWeapon, debugGearPieces, equipGearPieces, gearWeaponTemplate, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
 
 /** Render this many ticks (100 ms at 60 Hz) behind the newest snapshot. */
 const INTERP_DELAY_TICKS = 6;
@@ -98,6 +104,8 @@ interface PlayerView {
 	look: LookFx | undefined;
 	/** Gear folder of the full outfit body (SetupPlayer.outfit). */
 	gear: Folder | undefined;
+	/** Sword attack of the worn collectible gear (replaces the stock attack). */
+	gearSwing: GearSwing | undefined;
 	/** Outfit armour FX (inferno: dragon-head flames, cape and feet fire; gale: wind). Set only for a lord wearing one of those outfits. */
 	infernoFx: InfernoMatchFx | undefined;
 	/** Outfit weapon (blade attack or spear thrust, weapon fire). Set for a lord whose outfit has a weapon. */
@@ -246,6 +254,8 @@ export class Renderer {
 	private swapped = false;
 	private ballSpin = 0;
 	private lastBallPos = new Vector3(0, 0, 0);
+	/** Set each frame in update(): true while a live match is drawn (not showroom, PK or full time). */
+	private liveBall = false;
 	private arrow: OffscreenArrow | undefined;
 	/** The kickoff entrance plays once per match (the first kickoff whistle). */
 	private entranceDone = false;
@@ -346,6 +356,7 @@ export class Renderer {
 
 	/** Interpolates the buffered snapshots and applies them to the instances. Call every frame. */
 	update(dt: number): void {
+		this.liveBall = false;
 		const n = this.buffer.size();
 		if (this.setup === undefined || n === 0) return;
 		const latest = this.buffer[n - 1];
@@ -373,6 +384,7 @@ export class Renderer {
 		this.drawPlayers(a, b, t, dt);
 		this.drawBall(a, b, t);
 		this.updateArrow(cur.phase, showroom);
+		this.liveBall = !showroom && cur.phase !== "pk" && cur.phase !== "fulltime";
 		if (!showroom) this.mfx.frame(dt, cur.zones, this.lastBallPos, cur.ball.special);
 	}
 
@@ -429,6 +441,7 @@ export class Renderer {
 		const pv = idx >= 0 ? this.players[idx] : undefined;
 		const av = pv?.avatar;
 		if (t === "special") pv?.look?.special();
+		if (t === "hit") this.hitStopAttacker(e);
 		if (t === "whistle" && e["reason"] === "kickoff" && !this.entranceDone) {
 			this.entranceDone = true;
 			this.startEntrance();
@@ -438,10 +451,12 @@ export class Renderer {
 			if (t === "attack" || t === "slashSwing") {
 				// Blade: the slash replaces the native punch / tackle clip and weapon swing. Spear: the thrust is added on top of the native clip.
 				pv.weaponFx?.attack();
-				if (pv.weaponFx?.kind !== "blade" && pv.weaponFx?.kind !== "fan") {
+				pv.gearSwing?.attack();
+				if (pv.gearSwing === undefined && pv.weaponFx?.kind !== "blade" && pv.weaponFx?.kind !== "fan") {
 					const tackle = t === "attack" && (e["kind"] as string | undefined) === "tackle";
-					triggerAttack(av);
-					swingMatchWeapon(av.model, tackle ? TACKLE_SWING : PUNCH_SWING);
+					const soft = pv.weaponFx?.kind !== "spear";
+					triggerAttack(av, soft);
+					swingMatchWeapon(av.model, tackle ? TACKLE_SWING : PUNCH_SWING, soft ? (tackle ? TACKLE_RECOVER : PUNCH_RECOVER) : undefined);
 					pv.trailUntil = math.max(pv.trailUntil, os.clock() + (tackle ? TACKLE_SWING : PUNCH_SWING) + 0.12);
 				}
 			} else if (t === "special") {
@@ -456,6 +471,20 @@ export class Renderer {
 			}
 		}
 		this.mfx.onEvent(e);
+	}
+
+	/** Hit stop on the attacker of a landed punch / tackle: his clip and scripted weapon freeze briefly. Blade / fan / spear lords are left alone. */
+	private hitStopAttacker(e: SimEventLite): void {
+		const kind = e["kind"] as string | undefined;
+		if (kind !== "punch" && kind !== "tackle") return;
+		const idx = (e["attackerIdx"] as number | undefined) ?? -1;
+		const pv = idx >= 0 ? this.players[idx] : undefined;
+		const av = pv?.avatar;
+		if (pv === undefined || av === undefined) return;
+		const wk = pv.weaponFx?.kind;
+		if (wk === "blade" || wk === "fan" || wk === "spear") return;
+		hitStop(av);
+		pauseWeaponPose(av.model, HITSTOP_SECONDS);
 	}
 
 	/** Kickoff entrance of the local lord: the camera pulls in on him and his entrance parts play. */
@@ -485,6 +514,11 @@ export class Renderer {
 	getHumanFoot(): Vector3 | undefined {
 		const hv = this.players[this.setup?.humanIdx ?? -1];
 		return hv === undefined ? undefined : hv.foot;
+	}
+
+	/** Ball world position (studs) while a live match is drawn (not showroom, PK or full time); undefined otherwise. */
+	getLiveBallPos(): Vector3 | undefined {
+		return this.liveBall ? this.lastBallPos : undefined;
 	}
 
 	/**
@@ -571,6 +605,7 @@ export class Renderer {
 			const foot = simToWorld(x, y, z);
 			const act = cur.a;
 			const av = v.avatar;
+			const moveSpeed = dt > 0 ? new Vector3(foot.X - v.foot.X, 0, foot.Z - v.foot.Z).Magnitude / dt : 0;
 			v.foot = foot;
 			v.act = act;
 			v.look?.frame(dt, foot, new Vector3(v.fx, 0, v.fz));
@@ -597,6 +632,7 @@ export class Renderer {
 				drawAvatar(av, foot, dirV.X, dirV.Z, act, now, mo?.cf, mo?.pose);
 				// The lord is posed by Animator tracks (drawAvatar), so mirroring them onto the outfit body is enough.
 				if (v.gear !== undefined) syncInfernoBody(v.gear);
+				if (v.gear !== undefined) updateGearCape(v.gear, dt, moveSpeed);
 				v.infernoFx?.frame(dt, foot, dirV, av.moving);
 				v.weaponFx?.frame(dt, av.moving);
 				v.head.CFrame = new CFrame(foot.add(new Vector3(0, v.height + 0.2, 0)));
@@ -685,6 +721,15 @@ export class Renderer {
 		let infernoFx: InfernoMatchFx | undefined;
 		let weaponFx: WeaponFx | undefined;
 		const template = getAvatarTemplate(p.charId);
+		// Collectible gear of a lord (SetupPlayer.gearPieces, per slot), unless an outfit is on. Studio QA: Workspace.DebugGear puts every slot of that item on the local lord.
+		const gearPieces = (human ? debugGearPieces() : undefined) ?? p.gearPieces;
+		const lordPieces = isLordId(p.charId) && p.outfit === undefined && hasGearPiece(gearPieces) ? gearPieces : undefined;
+		// A gear weapon shows only when its kind is the lord's own match weapon; otherwise the lord keeps his weapon and attack.
+		const weaponId = lordPieces?.weapon;
+		const weaponGear = weaponId !== undefined ? gearById(weaponId) : undefined;
+		const weaponSkin = weaponGear !== undefined && weaponGear.weapon === p.weapon ? weaponGear : undefined;
+		const chestId = lordPieces?.chest;
+		const chestGear = chestId !== undefined ? gearById(chestId) : undefined;
 		if (template !== undefined) {
 			avatar = makeAvatar(template, model, height, p.charId, colourOf(hex), p.weapon);
 			// The lord's cosmetic gear (applied after makeAvatar scaled the model, so the parts are sized to the body). Without
@@ -711,18 +756,37 @@ export class Renderer {
 					weaponFx = createWeaponFx(weapon, avatar.model, gear, this.actors, true);
 				}
 			} else if (wear !== undefined && gearClass !== undefined) {
-				applyLook(avatar.model, wear, gearClass);
-				look = createLookFx(avatar.model, wear, gearClass, human, p.name, height);
+				// Worn gear replaces only the rank armour slots its pieces cover; the look's effects stay.
+				const shown = withoutArmour(wear, lordPieces);
+				applyLook(avatar.model, shown, gearClass);
+				look = createLookFx(avatar.model, shown, gearClass, human, p.name, height);
+			}
+			if (lordPieces !== undefined) {
+				gear = new Instance("Folder");
+				gear.Name = "GearWear";
+				gear.Parent = model;
+				// After the look: applyLook clears the gear parts and unhides the hair, so the armour (and its hair hiding) goes on last.
+				if (hasArmourPiece(lordPieces)) equipGearPieces(avatar.model, gear, lordPieces);
+				standOnFeet(avatar);
+				if (weaponSkin !== undefined) {
+					const weapon = gearWeaponTemplate(weaponSkin.id);
+					const templateScale = template.GetScale();
+					if (weapon !== undefined) attachGearWeapon(avatar.model, weapon, templateScale > 0 ? avatar.model.GetScale() / templateScale : 1);
+				}
 			}
 			body.Transparency = 1;
 			head.Transparency = 1;
 			ring.Color = colourOf(human ? HUMAN_RING_COLOUR : hex);
 			ring.Transparency = human ? 0.3 : 0.4;
+			// The legendary ring follows the chest piece's tier.
+			if (human && gear !== undefined && chestGear?.tier === 4) outlineMarker(ring, gear);
 		}
 
 		let trails: Trail[] = [];
 		// The blade lord's native weapon is hidden by its FX, so it gets no weapon trails.
 		if (avatar !== undefined && weaponFx?.kind !== "blade" && weaponFx?.kind !== "fan") trails = initMatchWeapon(avatar.model, p.charId, avatar.root, p.weapon);
+		const gearSwing = avatar !== undefined && weaponSkin !== undefined ? createGearSwing(avatar, weaponSkin, trails) : undefined;
+		if (gearSwing !== undefined) trails = []; // switched by the slash itself
 
 		const sheet = SPRITES[p.charId];
 		let sprite: SpriteView | undefined;
@@ -734,9 +798,11 @@ export class Renderer {
 
 		const glow = new Instance("Highlight");
 		glow.Name = "Glow";
+		if (p.outfit === undefined) glow.DepthMode = Enum.HighlightDepthMode.Occluded;
 		glow.FillColor = colourOf(0xffd700);
 		glow.OutlineColor = colourOf(0xffd700);
-		glow.FillTransparency = 0.6;
+		// Invulnerable glow: lighter fill for plain players; outfitted generals keep the original 0.6.
+		glow.FillTransparency = p.outfit !== undefined ? 0.6 : 0.9;
 		glow.OutlineTransparency = 0;
 		glow.Enabled = false;
 		glow.Adornee = model;
@@ -814,6 +880,7 @@ export class Renderer {
 			team: p.team,
 			look,
 			gear,
+			gearSwing,
 			infernoFx,
 			weaponFx,
 		};

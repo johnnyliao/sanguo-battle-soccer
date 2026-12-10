@@ -31,7 +31,7 @@ function warnOnce(message: string): void {
 	warn(message);
 }
 
-function fitTemplate(template: MeshPart, avatar: Model, gear: Folder, base: string): void {
+export function fitTemplate(template: MeshPart, avatar: Model, gear: Folder, base: string): void {
 	const bodyName = template.GetAttribute("Body");
 	if (!typeIs(bodyName, "string")) return;
 	// OnBody pieces weld to the visible outfit body rig (gear's OUTFIT_BODY clone) when it exists; others stay on the lord.

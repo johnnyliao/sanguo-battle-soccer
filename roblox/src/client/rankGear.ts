@@ -65,7 +65,7 @@ function clearGear(model: Model): void {
 }
 
 /** Hides the model's hair accessories (they poke through a closed 3D helmet). clearGear shows them again. */
-function hideHair(model: Instance): void {
+export function hideHair(model: Instance): void {
 	for (const acc of model.GetDescendants()) {
 		if (!acc.IsA("Accessory") || acc.AccessoryType !== Enum.AccessoryType.Hair) continue;
 		for (const d of acc.GetDescendants()) {
