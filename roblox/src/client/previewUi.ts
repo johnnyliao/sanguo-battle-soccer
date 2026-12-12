@@ -1,3 +1,4 @@
+import { isCreator } from "shared/creator";
 import { LORD_CLASSES } from "shared/loadout";
 import { GEAR, gearById, parseGearId, TIER_INFO } from "shared/equipment";
 import { getRemotes } from "shared/net";
@@ -8,6 +9,7 @@ import type { AttackVariant } from "./bladeAttack";
 import { createGearTuner } from "./gearTuner";
 import { button, frame, GOLD, text } from "./hud";
 import { createPreviewStage, type Outfit } from "./previewStage";
+const Players = game.GetService("Players");
 
 const Input = game.GetService("UserInputService");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
@@ -74,7 +76,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	const ownsItem = (id: string): boolean => {
 		if (RunService.IsStudio() || id === "none") return true;
 		if (gearById(id) !== undefined) return ownedGear.includes(id);
-		return ownedOutfits.includes(id as OutfitId);
+		return isCreator(Players.LocalPlayer) || ownedOutfits.includes(id as OutfitId);
 	};
 
 	const startDrag = (input: InputObject, update: (x: number) => void): void => {

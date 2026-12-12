@@ -39,6 +39,7 @@ import {
 	type GearPieces,
 } from "shared/equipment";
 import { loadProfile, updateProfile } from "./profile";
+import { isCreator } from "shared/creator";
 import { debugTeams } from "./debugHook";
 import { applyMatchProgress, OUTFIT_GEAR, parseOutfitId, type OutfitId } from "shared/outfits";
 import { MatchInstance, type MatchHuman } from "./matchInstance";
@@ -59,10 +60,14 @@ const LOSE_COINS = 10;
 const remotes = getRemotes();
 Players.CharacterAutoLoads = false;
 
-/** Ownership gate for the outfits (套裝): owned in the save (earned or bought). Studio may wear any outfit for testing. */
+/** Owned in the save (earned or bought), or the creator (who is never granted paid outfits into the save). */
+function ownsOutfit(player: Player, outfit: OutfitId): boolean {
+	return isCreator(player) || loadProfile(player).outfits.owned.includes(outfit);
+}
+
+/** Ownership gate for the outfits (套裝). Studio may wear any outfit for testing. */
 function canWearOutfit(player: Player, outfit: OutfitId): boolean {
-	if (RunService.IsStudio()) return true;
-	return loadProfile(player).outfits.owned.includes(outfit);
+	return RunService.IsStudio() || ownsOutfit(player, outfit);
 }
 
 /** Studio may wear every gear item; a live game needs ownership. */
@@ -159,7 +164,7 @@ remotes.SetOutfit.OnServerEvent.Connect((player, raw) => {
 	updateProfile(player, (p) => {
 		p.gear.pieces = {};
 	});
-	if (loadProfile(player).outfits.owned.includes(id)) {
+	if (ownsOutfit(player, id)) {
 		updateProfile(player, (p) => {
 			p.outfits.wear = id;
 		});

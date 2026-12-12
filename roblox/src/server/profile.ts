@@ -315,7 +315,11 @@ function syncLordAttributes(player: Player, p: Profile): void {
 	player.SetAttribute("LordClass", p.lordClass);
 }
 
-/** The creator owns every item: general weapons and specials, outfits, gear. Runs at each load, so new items are included. */
+/**
+ * The creator owns every free item: general weapons and specials, gear. Runs at each load, so new items are included.
+ * Paid outfits (Game Pass) are not written into the save: match.server.ts canWearOutfit lets the creator wear them anyway,
+ * so the saved outfits list only ever holds real unlocks and purchases (and the purchase flow can be tested on this account).
+ */
 function applyCreatorGrant(player: Player, p: Profile): void {
 	if (!isCreator(player)) return;
 	let added = 0;
@@ -330,7 +334,6 @@ function applyCreatorGrant(player: Player, p: Profile): void {
 	}
 	for (const w of ["lord_sword", "lord_spear", "lord_fan"]) grant(p.owned.weapons, w);
 	for (const sp of ["whirl", "dragonspear", "featherfan"]) grant(p.owned.specials, sp);
-	for (const id of OUTFIT_IDS) grant(p.outfits.owned, id);
 	for (const g of GEAR) grant(p.gear.owned, g.id);
 	if (added === 0) return;
 	dirty.add(player);
