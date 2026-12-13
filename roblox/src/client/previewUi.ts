@@ -1,7 +1,8 @@
 import { isCreator } from "shared/creator";
 import { LORD_CLASSES } from "shared/loadout";
 import { GEAR, gearById, parseGearId, TIER_INFO } from "shared/equipment";
-import { getRemotes } from "shared/net";
+import { LORD_SPEAR_TICKS, LORD_SWORD_TICKS, PUNCH_TICKS, TICK_HZ } from "shared/game/sim/constants";
+import { getRemotes, type LordWeapon } from "shared/net";
 import type { OutfitId } from "shared/outfits";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
 import { canPickOutfit } from "./outfitGate";
@@ -68,6 +69,10 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	let gearId: string | undefined;
 	const lordClass = LORD_CLASSES[0];
 	let running = false;
+	let attackWeapon: LordWeapon = "sword";
+	let attackSpeed = 1;
+	let repeating = false;
+	let repeatTicks = 0;
 	let pointer: InputObject | undefined;
 	let drag: ((x: number) => void) | undefined;
 	// Ownership from the profile. An item you do not own still previews; only 穿上出戰 needs ownership. Studio owns all.
@@ -116,14 +121,20 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	const title = text(titleBar, "外觀試衣間", UDim2.fromScale(0.2, 0.66), UDim2.fromScale(0.02, 0.15));
 	title.TextColor3 = GOLD;
 	// Outfit toggles are mutually exclusive: pressing the active one returns to the original look.
-	const toggleOutfit = (id: Outfit): void => {
+	const selectOutfit = (id: Outfit): void => {
 		pointer = undefined;
 		drag = undefined;
+		repeating = false;
+		attackSpeed = 1;
+		attackWeapon = "sword";
+		stage.setAttackSpeed(1);
 		gearId = undefined;
-		outfit = outfit === id ? "none" : id;
+		outfit = id;
 		stage.setOutfit(outfit);
+		if (outfit === "none") stage.setAttackWeapon(attackWeapon);
 		refreshMode();
 	};
+	const toggleOutfit = (id: Outfit): void => selectOutfit(outfit === id ? "none" : id);
 	// Three preset buttons share the title row (the title is narrower so the row fits).
 	const infernoButton = action(titleBar, "烈火戰神", UDim2.fromScale(0.13, 0.66), UDim2.fromScale(0.23, 0.15), () => toggleOutfit("inferno"));
 	infernoButton.Name = "InfernoPreset";
@@ -138,10 +149,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	gui.GetAttributeChangedSignal("DebugOutfit").Connect(() => {
 		const id = gui.GetAttribute("DebugOutfit");
 		if (id === "none" || id === "inferno" || id === "lightning" || id === "gale") {
-			outfit = id;
-			gearId = undefined;
-			stage.setOutfit(outfit);
-			refreshMode();
+			selectOutfit(id);
 		}
 	});
 	gui.GetAttributeChangedSignal("DebugView").Connect(() => {
@@ -199,8 +207,12 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	});
 
 	const controls = frame(gui, UDim2.fromScale(0.65, 0.12), UDim2.fromScale(0, 0.88), PANEL, 0.1);
-	const control = (index: number, label: string, callback: () => void): TextButton =>
-		action(controls, label, UDim2.fromScale(0.1, 0.54), UDim2.fromScale(0.01 + index * 0.109, 0.08), callback);
+	const toolbar: TextButton[] = [];
+	const control = (index: number, label: string, callback: () => void): TextButton => {
+		const b = action(controls, label, new UDim2(), new UDim2(), callback);
+		toolbar[index] = b;
+		return b;
+	};
 	control(0, "正面", () => stage.setView("front"));
 	control(1, "側面", () => stage.setView("side"));
 	control(2, "背面", () => stage.setView("back"));
@@ -221,12 +233,17 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	});
 	const entrance = control(6, "進場", () => { if (outfit !== "none" || gearId !== undefined) stage.play("entrance"); });
 	const goal = control(7, "進球", () => { if (outfit !== "none" || gearId !== undefined) stage.play("goal"); });
-	control(8, "普攻", () => { if (outfit !== "none" || gearId !== undefined) stage.play("attack"); });
+	function attackOnce(): void {
+		repeatTicks = 0;
+		stage.play("attack");
+	}
+	const outfitAttack = control(8, "普攻", attackOnce);
 	// QA hooks: gui:SetAttribute("DebugPlay", "attack"|"entrance"|"goal") plays that effect (set to "" first to repeat the same one);
 	// ("DebugAttackPhase", 0..1) freezes the attack animation at that phase, a negative number resumes it.
 	gui.GetAttributeChangedSignal("DebugPlay").Connect(() => {
 		const effect = gui.GetAttribute("DebugPlay");
-		if (effect === "attack" || effect === "entrance" || effect === "goal") stage.play(effect);
+		if (effect === "attack") attackOnce();
+		else if (effect === "entrance" || effect === "goal") stage.play(effect);
 	});
 	// 招式 button above 普攻: cycles the attack keyframe animation A -> B -> C. QA hook: ("DebugAttackAnim", "A"|"B"|"C").
 	const VARIANTS: AttackVariant[] = ["A", "B", "C"];
@@ -258,7 +275,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	sidebarTitle.TextColor3 = GOLD;
 	const list = new Instance("ScrollingFrame");
 	list.Position = UDim2.fromScale(0.025, 0.1);
-	list.Size = UDim2.fromScale(0.95, 0.88);
+	list.Size = UDim2.fromScale(0.95, 0.53);
 	list.BackgroundTransparency = 1;
 	list.BorderSizePixel = 0;
 	list.CanvasSize = new UDim2();
@@ -275,6 +292,107 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	emptyLabel.Visible = false;
 	const rows: { button: TextButton; id: string }[] = [];
 	let shownKey = "";
+
+	// Keep the preview controls outside the scrolling equipment list. On a paid
+	// outfit only the weapon row remains, as a shortcut back to the ordinary lord.
+	const attacks = frame(gui, UDim2.fromScale(0.34, 0.35), UDim2.fromScale(0.66, 0.65), PANEL, 0);
+	attacks.Name = "AttackControls";
+	const heading = text(attacks, "", UDim2.fromScale(0.94, 0.13), UDim2.fromScale(0.03, 0.01));
+	heading.TextColor3 = GOLD;
+	const weaponButtons = new Map<LordWeapon, TextButton>();
+	const speedButtons = new Map<number, TextButton>();
+	const durations: Record<LordWeapon, number> = { sword: LORD_SWORD_TICKS, spear: LORD_SPEAR_TICKS, fan: PUNCH_TICKS };
+	function selectWeapon(kind: LordWeapon): void {
+		if (outfit === "none" && kind === attackWeapon) return;
+		repeating = false;
+		outfit = "none";
+		attackWeapon = kind;
+		stage.setAttackWeapon(kind);
+		stage.setAttackSpeed(attackSpeed);
+		refreshMode();
+	}
+	function selectSpeed(speed: number): void {
+		if (outfit !== "none") return;
+		attackSpeed = speed;
+		stage.setAttackSpeed(speed);
+		refreshAttacks();
+	}
+	function setRepeat(enabled: boolean): void {
+		if (outfit !== "none" || repeating === enabled) return;
+		repeating = enabled;
+		if (enabled) attackOnce();
+		refreshAttacks();
+	}
+	function choice(index: number, y: number, label: string, callback: () => void): TextButton {
+		return action(attacks, label, UDim2.fromScale(0.30, 0.235), UDim2.fromScale(0.03 + index * 0.32, y), callback);
+	}
+	const weapons: LordWeapon[] = ["sword", "spear", "fan"];
+	weapons.forEach((kind, i) => {
+		const b = choice(i, 0.17, ["刀・雙斬", "槍・突刺", "扇・風刃"][i], () => selectWeapon(kind));
+		b.Name = `Attack_${kind}`;
+		weaponButtons.set(kind, b);
+	});
+	[1, 0.5, 0.25].forEach((speed, i) => {
+		const b = choice(i, 0.45, speed === 1 ? "正常速度" : `${speed} 倍`, () => selectSpeed(speed));
+		b.Name = `Speed_${speed}`;
+		speedButtons.set(speed, b);
+	});
+	const once = action(attacks, "攻擊", UDim2.fromScale(0.38, 0.235), UDim2.fromScale(0.03, 0.73), () => {
+		setRepeat(false);
+		attackOnce();
+	});
+	once.Name = "AttackOnce";
+	const loop = action(attacks, "連續攻擊", UDim2.fromScale(0.54, 0.235), UDim2.fromScale(0.43, 0.73), () => setRepeat(!repeating));
+	loop.Name = "AttackRepeat";
+	function highlight(b: TextButton, selected: boolean): void {
+		b.BackgroundColor3 = selected ? SELECTED : BUTTON;
+		b.TextColor3 = selected ? GOLD : Color3.fromRGB(255, 255, 255);
+	}
+	function refreshAttacks(): void {
+		const normal = outfit === "none";
+		heading.Text = normal ? "主公試招" : "選武器切回主公";
+		attacks.Position = normal ? UDim2.fromScale(0.66, 0.65) : UDim2.fromScale(0.01, 0.72);
+		attacks.Size = UDim2.fromScale(0.34, normal ? 0.35 : 0.15);
+		heading.Size = UDim2.fromScale(0.94, normal ? 0.13 : 0.32);
+		for (const [kind, b] of weaponButtons) {
+			b.Position = UDim2.fromScale(b.Position.X.Scale, normal ? 0.17 : 0.39);
+			b.Size = UDim2.fromScale(0.30, normal ? 0.235 : 0.54);
+			highlight(b, normal && kind === attackWeapon);
+		}
+		for (const [speed, b] of speedButtons) {
+			b.Visible = normal;
+			highlight(b, speed === attackSpeed);
+		}
+		once.Visible = normal;
+		loop.Visible = normal;
+		loop.Text = repeating ? "停止連打" : "連續攻擊";
+		highlight(loop, repeating);
+	}
+	// One clock for the whole preview. A slow frame skips missed repeats instead
+	// of queuing attacks, and changing speed keeps the current beat.
+	connections.push(RunService.Heartbeat.Connect((dt) => {
+		if (!repeating || closed) return;
+		const period = durations[attackWeapon];
+		repeatTicks += dt * TICK_HZ * attackSpeed;
+		if (repeatTicks >= period) {
+			repeatTicks %= period;
+			stage.play("attack");
+		}
+	}));
+	if (RunService.IsStudio()) {
+		gui.GetAttributeChangedSignal("DebugAttackWeapon").Connect(() => {
+			const kind = gui.GetAttribute("DebugAttackWeapon");
+			if (kind === "sword" || kind === "spear" || kind === "fan") selectWeapon(kind);
+		});
+		gui.GetAttributeChangedSignal("DebugAttackSpeed").Connect(() => {
+			const speed = gui.GetAttribute("DebugAttackSpeed");
+			if (speed === 1 || speed === 0.5 || speed === 0.25) selectSpeed(speed);
+		});
+		gui.GetAttributeChangedSignal("DebugAttackRepeat").Connect(() => {
+			const enabled = gui.GetAttribute("DebugAttackRepeat");
+			if (typeIs(enabled, "boolean")) setRepeat(enabled);
+		});
+	}
 
 	// One button per gear item whose GearMeshes.<id>_set exists right now, in GEAR order. Called again when a set appears.
 	function rebuildGearRows(): void {
@@ -305,7 +423,11 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		drag = undefined;
 		gearId = id;
 		outfit = "none";
+		repeating = false;
+		attackWeapon = id !== undefined ? gearById(id)?.weapon ?? "sword" : "sword";
 		stage.setGear(id);
+		if (id === undefined) stage.setAttackWeapon(attackWeapon);
+		stage.setAttackSpeed(attackSpeed);
 		refreshMode();
 	};
 	// Clicking the selected item takes it off.
@@ -328,6 +450,14 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 		gearTuner.setVisible(armored && RunService.IsStudio()); // dev tuning tool: Studio only
 		titleBar.Size = UDim2.fromScale(width, 0.08);
 		controls.Size = UDim2.fromScale(width, 0.12);
+		const cell = 0.98 / (armored ? 9 : 8);
+		toolbar.forEach((b, i) => {
+			b.Size = UDim2.fromScale(cell - 0.009, 0.54);
+			b.Position = UDim2.fromScale(0.01 + i * cell, 0.08);
+		});
+		outfitAttack.Visible = armored;
+		variantButton.Visible = armored;
+		refreshAttacks();
 		dragArea.Size = UDim2.fromScale(armored ? 1 : 0.66, 0.8);
 		unownedHint.Visible = !ownsItem(gearId ?? outfit);
 		unownedHint.Text = gearId !== undefined ? "預覽中，未擁有（通關關卡可能掉落）" : "預覽中，未擁有（可在營帳套裝頁取得）";
@@ -362,6 +492,7 @@ export function openLookPreview(playerGui: PlayerGui, onClose: () => void): (() 
 	});
 
 	stage.setLook({}, lordClass);
+	stage.setAttackWeapon(attackWeapon);
 	rebuildGearRows();
 	refreshMode();
 	return close;
