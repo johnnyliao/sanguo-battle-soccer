@@ -552,16 +552,18 @@ function capeChain(bp: Vector3[], time: number, lift: number, wave: number, boos
 	return skin;
 }
 
-/** Leg box corners in the torso frame (reference units), only those behind the cape's width. */
-function legCorners(st: CapeState): Vector3[] {
-	const out: Vector3[] = [];
+/** Project eligible leg box corners into the torso YZ plane once for all bend trials. */
+function legCorners(st: CapeState): Vector2[] {
+	const out: Vector2[] = [];
+	const torso = st.torso.CFrame;
 	for (const leg of st.legs) {
 		const h = leg.Size.div(2);
-		for (const sx of [-1, 1]) {
-			for (const sy of [-1, 1]) {
-				for (const sz of [-1, 1]) {
-					const q = st.torso.CFrame.PointToObjectSpace(leg.CFrame.PointToWorldSpace(new Vector3(h.X * sx, h.Y * sy, h.Z * sz))).div(st.k);
-					if (math.abs(q.X) < 1.3) out.push(q);
+		const frame = leg.CFrame;
+		for (let sx = -1; sx <= 1; sx += 2) {
+			for (let sy = -1; sy <= 1; sy += 2) {
+				for (let sz = -1; sz <= 1; sz += 2) {
+					const q = torso.PointToObjectSpace(frame.PointToWorldSpace(new Vector3(h.X * sx, h.Y * sy, h.Z * sz))).div(st.k);
+					if (math.abs(q.X) < 1.3) out.push(new Vector2(q.Y, q.Z));
 				}
 			}
 		}
@@ -569,28 +571,38 @@ function legCorners(st: CapeState): Vector3[] {
 	return out;
 }
 
-/** Deepest a leg corner reaches past the cape's front face (reference units; <= 0 = clear). Tests the centre column. */
-function capeLegDepth(skin: CFrame[], corners: Vector3[]): number {
-	const pts: Vector2[] = [];
-	for (let r = 0; r <= CAPE_ROWS; r++) {
-		const p = capePoint(CAPE_COLS / 2, r);
-		const f = (r / CAPE_ROWS) * (CAPE_BONES - 1);
-		const l = math.min(math.floor(f), CAPE_BONES - 2);
-		const w = skin[l].PointToWorldSpace(p).Lerp(skin[l + 1].PointToWorldSpace(p), f - l);
-		pts.push(new Vector2(w.Y, w.Z));
-	}
+// The centre column's rest points and bone weights are identical across all capes.
+const CAPE_COLUMN: { p: Vector3; lo: number; weight: number }[] = [];
+for (let r = 0; r <= CAPE_ROWS; r++) {
+	const f = (r / CAPE_ROWS) * (CAPE_BONES - 1);
+	const lo = math.min(math.floor(f), CAPE_BONES - 2);
+	CAPE_COLUMN.push({ p: capePoint(CAPE_COLS / 2, r), lo, weight: f - lo });
+}
+
+/** Deepest leg penetration. Bend trials can stop at the first corner that rules out the bend. */
+function capeLegDepth(skin: CFrame[], corners: Vector2[], stopAbove?: number): number {
 	let worst = -1e9;
-	for (const c of corners) {
-		const q = new Vector2(c.Y, c.Z);
-		for (let r = 0; r < CAPE_ROWS; r++) {
-			const a = pts[r];
-			const d = pts[r + 1].sub(a);
-			const u = q.sub(a).Dot(d) / d.Dot(d);
+	if (corners.size() === 0) return worst;
+	let prev: Vector2 | undefined;
+	for (const { p, lo, weight } of CAPE_COLUMN) {
+		const w = skin[lo].PointToWorldSpace(p).Lerp(skin[lo + 1].PointToWorldSpace(p), weight);
+		const a = prev;
+		prev = new Vector2(w.Y, w.Z);
+		if (a === undefined) continue;
+		const d = prev.sub(a);
+		const lengthSq = d.Dot(d);
+		if (lengthSq === 0) continue;
+		let n = new Vector2(-d.Y, d.X).Unit;
+		if (n.Y < 0) n = n.mul(-1);
+		for (const q of corners) {
+			const offset = q.sub(a);
+			const u = offset.Dot(d) / lengthSq;
 			if (u < -0.15 || u > 1.15) continue; // overlap closes the gaps at the bends
-			let n = new Vector2(-d.Y, d.X).Unit;
-			if (n.Y < 0) n = n.mul(-1);
 			// No small distance cut-off: a leg far behind the cape is the worst case, not a clear one.
-			if (q.sub(a.add(d.mul(u))).Magnitude < 2.5) worst = math.max(worst, q.sub(a).Dot(n) + CAPE_THICK);
+			if (q.sub(a.add(d.mul(u))).Magnitude < 2.5) {
+				worst = math.max(worst, offset.Dot(n) + CAPE_THICK);
+				if (stopAbove !== undefined && worst > stopAbove) return worst;
+			}
 		}
 	}
 	return worst;
@@ -629,7 +641,8 @@ export function updateGearCape(gear: Folder, dt: number, speed: number): void {
 	let want = 0;
 	for (const trial of CAPE_BOOSTS) {
 		want = trial;
-		if (capeLegDepth(capeChain(st.bu, st.time, st.lift, st.wave, trial), corners) <= -0.03) break;
+		const clearance = -0.03;
+		if (capeLegDepth(capeChain(st.bu, st.time, st.lift, st.wave, trial), corners, clearance) <= clearance) break;
 	}
 	st.boost = want > st.boost ? want : st.boost + (want - st.boost) * math.min(1, dt * 3);
 	const skin = capeChain(st.bonePos, st.time, st.lift, st.wave, st.boost);
