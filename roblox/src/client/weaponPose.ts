@@ -28,9 +28,8 @@ interface Piece {
 	part: BasePart;
 	grip: Attachment;
 	weld: Weld | undefined;
-	/** Local long axis (unit, pointing from the grip toward the far end) and local flat normal. */
-	ax: Vector3;
-	nm: Vector3;
+	/** Inverse basis of the fixed local long axis (toward the tip) and flat normal. */
+	inverseBasis: CFrame;
 	gripLocal: Vector3;
 	side: number;
 	/** Thickness of the weapon across its flat normal (used to keep wide heads clear of the body). */
@@ -197,9 +196,8 @@ function step(model: Model, c: Ctl, dt: number): void {
 		if (n.Magnitude < 0.05) n = U.sub(d.mul(U.Dot(d)));
 		if (n.Magnitude < 0.05) n = S.sub(d.mul(S.Dot(d)));
 		n = n.Unit;
-		const wb = CFrame.fromMatrix(new Vector3(0, 0, 0), d, n);
-		const lb = CFrame.fromMatrix(new Vector3(0, 0, 0), p.ax, p.nm);
-		const rot = wb.mul(lb.Inverse());
+		const wb = CFrame.fromMatrix(Vector3.zero, d, n);
+		const rot = wb.mul(p.inverseBasis);
 		const pos = hand.WorldPosition.add(po.off).sub(rot.VectorToWorldSpace(p.gripLocal));
 		p.part.CFrame = new CFrame(pos).mul(rot);
 	}
@@ -252,8 +250,7 @@ export function initWeaponPose(model: Model, charId: string, root: BasePart): vo
 			part,
 			grip: d,
 			weld: w,
-			ax: axisVec(ai).mul(sign),
-			nm: axisVec(ni),
+			inverseBasis: CFrame.fromMatrix(Vector3.zero, axisVec(ai).mul(sign), axisVec(ni)).Inverse(),
 			gripLocal: d.Position,
 			side: isRight ? 1 : -1,
 			span: comp(s, ni),
@@ -299,10 +296,16 @@ export function holdWeaponForward(model: Model, on: boolean): void {
 	if (c !== undefined) c.hold = on;
 }
 
-export function resetWeaponPose(model: Model): void {
+/** Interrupt a swing without releasing a skill's forward hold. */
+export function cancelWeaponAttack(model: Model): void {
 	const c = ctls.get(model);
 	if (c === undefined) return;
-	c.hold = false;
 	c.attacking = false;
 	c.elapsed = 0;
+	c.pauseUntil = 0;
+}
+
+export function resetWeaponPose(model: Model): void {
+	holdWeaponForward(model, false);
+	cancelWeaponAttack(model);
 }

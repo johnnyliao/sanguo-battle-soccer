@@ -484,6 +484,10 @@ function lingerFor(key: string): number {
 	return 0;
 }
 
+export function isReacting(act: string): boolean {
+	return act === "down" || act === "hitstun" || act === "recover" || act === "fear";
+}
+
 /** Maps the snapshot action to an action clip (priority over idle / run) and starts / stops it on changes. */
 function updateAction(v: AvatarView, act: string, now: number): void {
 	const ca = animsFor(v.charId, v.lordWeapon);
@@ -495,7 +499,7 @@ function updateAction(v: AvatarView, act: string, now: number): void {
 	else if (act === "punch" || act === "tackle") want = v.noAttackClip ? "" : "attack";
 	else if (act === "dive") want = "dive";
 	else if (act === "charge") want = "charge";
-	const reacting = act === "down" || act === "hitstun" || act === "recover" || act === "fear";
+	const reacting = isReacting(act);
 	if (want === "" && v.specialPending && !reacting) {
 		want = "special";
 		v.specialPending = false;

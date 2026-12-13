@@ -14,8 +14,8 @@ import { createLookFx, type LookFx } from "./lookFx";
 import { applyLook } from "./rankGear";
 import { allPieces, gearById, GEAR_PIECE_SLOTS, type GearPieces } from "shared/equipment";
 import type { LordWeapon } from "shared/net";
-import { createGearSwing, standOnFeet, type GearSwing } from "./gearSwing";
-import { attachGearWeapon, equipGearPieces, gearWeaponTemplate, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
+import { createGearSwing, equipWeaponSkin, standOnFeet, type GearSwing } from "./gearSwing";
+import { equipGearPieces, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
 
 const Lighting = game.GetService("Lighting");
 const Players = game.GetService("Players");
@@ -323,6 +323,8 @@ export function createPreviewStage(): PreviewStage {
 		gearFolder = undefined;
 		gearTrails = [];
 		gearSwing = undefined;
+		swingUntil = 0;
+		trailUntil = 0;
 		if (old === undefined) return;
 		old.Destroy();
 		updateGearCape(old, 0, 0);
@@ -430,15 +432,7 @@ export function createPreviewStage(): PreviewStage {
 			gearFolder = gear;
 			if (hasArmourPiece(gearPieces)) equipGearPieces(avatar.model, gear, gearPieces);
 			standOnFeet(avatar);
-			// The gear weapon shows only for the camp weapon's kind; otherwise the lord keeps his own weapon and attack.
-			const weaponId = gearPieces.weapon;
-			const weaponGear = weaponId !== undefined ? gearById(weaponId) : undefined;
-			const weaponSkin = weaponGear !== undefined && weaponGear.weapon === gearWeapon ? weaponGear : undefined;
-			if (weaponSkin !== undefined) {
-				const weapon = gearWeaponTemplate(weaponSkin.id);
-				const templateScale = baseTemplate?.GetScale() ?? 0;
-				if (weapon !== undefined) attachGearWeapon(avatar.model, weapon, templateScale > 0 ? avatar.model.GetScale() / templateScale : 1);
-			}
+			const weaponSkin = equipWeaponSkin(avatar, gearPieces.weapon, baseTemplate);
 			gearTrails = initMatchWeapon(avatar.model, charId, avatar.root, gearWeapon);
 			setMatchTrails(gearTrails, false);
 			gearSwing = weaponSkin !== undefined ? createGearSwing(avatar, weaponSkin, gearTrails) : undefined;

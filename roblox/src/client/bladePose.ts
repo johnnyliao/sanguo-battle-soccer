@@ -27,6 +27,7 @@ import { findJoint, findLeg, hingeFrame, numberAttr, placeElbow, smooth, solveLe
 import type { Leg } from "./warlordRig";
 
 const RunService = game.GetService("RunService");
+const IS_STUDIO = RunService.IsStudio();
 
 const DEF = { windupEnd: 0.16, mid: 0.21, impact: 0.26, hitstopEnd: 0.325, followEnd: 0.455, recoverKey: 0.08, total: 0.68 };
 export const SLASH_PHASE_WINDUP_END = DEF.windupEnd / DEF.total;
@@ -374,8 +375,12 @@ interface Aim {
 	clamp: number; // 1 when the grip had to be pulled back to the reach limit
 }
 
+interface BladePose extends BladeAttack {
+	cancel(): void;
+}
+
 /** `template` is the weapon's LookMeshes entry (Slash*, BladeDir, EdgeDir, BladeEnd attributes); the caller picks it. */
-export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, template: Instance | undefined, opts: BladeAttackOptions = {}): BladeAttack {
+export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, template: Instance | undefined, opts: BladeAttackOptions = {}): BladePose {
 	const rootPart = body.FindFirstChild("HumanoidRootPart");
 	const root = rootPart?.IsA("BasePart") ? rootPart : undefined;
 	const rootJoint = findJoint(body, "Root");
@@ -425,7 +430,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	let gate = 1; // leg layer gate: 0 while running
 	let lastRootPos: Vector3 | undefined;
 	let lastClock = 0;
-	let lastNonce = body.GetAttribute("SlashPlayNonce");
+	let lastNonce = IS_STUDIO ? body.GetAttribute("SlashPlayNonce") : undefined;
 	let tipLocal = Vector3.zero; // blade tip in the blade part's own frame
 	// Key blade orientation (yaw, pitch in degrees) and roll (radians) at W, M, I, F, R: searched at play() (cached), constant afterwards.
 	let bladeSol: Vector3[] = [cfg.bladeW, cfg.bladeM, cfg.bladeI, cfg.bladeF, cfg.bladeR];
@@ -625,7 +630,9 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		if (sig === cacheSig) {
 			bladeSol = cacheBlade;
 			rolls = cacheRolls;
-			for (let index = 0; index < 5; index++) body.SetAttribute(`SlashDbgKeySwing${names[index]}`, cacheSwing[index]);
+			if (IS_STUDIO) {
+				for (let index = 0; index < 5; index++) body.SetAttribute(`SlashDbgKeySwing${names[index]}`, cacheSwing[index]);
+			}
 			return;
 		}
 		const cf = root.CFrame;
@@ -673,8 +680,10 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			resultBlade.push(new Vector3(design.X + picked.yaw, design.Y + picked.pitch, 0));
 			resultRolls.push(math.rad(picked.roll));
 			resultSwing.push(pickedSwing);
-			body.SetAttribute(`SlashDbgKeySwing${names[index]}`, pickedSwing);
-			body.SetAttribute(`SlashDbgKeyPick${names[index]}`, new Vector3(picked.yaw, picked.pitch, picked.roll));
+			if (IS_STUDIO) {
+				body.SetAttribute(`SlashDbgKeySwing${names[index]}`, pickedSwing);
+				body.SetAttribute(`SlashDbgKeyPick${names[index]}`, new Vector3(picked.yaw, picked.pitch, picked.roll));
+			}
 		}
 		restore();
 		bladeSol = resultBlade;
@@ -815,17 +824,21 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			const gripVec = slerpVec(toWorldV(gripKeys[path.a], fwd, rgt, upv).mul(armLength), toWorldV(gripKeys[path.b], fwd, rgt, upv).mul(armLength), path.k);
 			const roll = mix(rolls[path.a], rolls[path.b], path.bladeK);
 			const aim = aimArm(arm, shoulderBase, gripVec, bladeDir, edgeOf(bladeDir, rgt, upv), roll, toWorldV(c.pole, fwd, rgt, upv).mul(scale));
-			clampCount = aim.clamp;
-			[clear, clearPart] = clearance(aim.grip, capFrames());
+			if (IS_STUDIO) {
+				clampCount = aim.clamp;
+				[clear, clearPart] = clearance(aim.grip, capFrames());
+			}
 			tipPoint = aim.grip.Position.add(bladeDir.mul(math.max(blade.Size.X, blade.Size.Y, blade.Size.Z)));
 			arm.shoulder.Transform = arm.shoulder.Transform.Lerp(aim.solved.pose[0], weight);
 			arm.elbow.Transform = arm.elbow.Transform.Lerp(aim.solved.pose[1], weight);
 			arm.wrist.Transform = arm.wrist.Transform.Lerp(aim.solved.pose[2], weight);
-			// Swing / twist of the wrist Transform that is actually applied.
-			const axisLocal = arm.elbowToWrist.Rotation.Inverse().mul(arm.elbowToWrist.Position.Unit);
-			const applied = arm.wrist.Transform.Rotation;
-			swing = math.acos(math.clamp(axisLocal.Dot(applied.VectorToWorldSpace(axisLocal)), -1, 1));
-			twist = twistAbout(applied, axisLocal);
+			if (IS_STUDIO) {
+				// Swing / twist of the wrist Transform that is actually applied.
+				const axisLocal = arm.elbowToWrist.Rotation.Inverse().mul(arm.elbowToWrist.Position.Unit);
+				const applied = arm.wrist.Transform.Rotation;
+				swing = math.acos(math.clamp(axisLocal.Dot(applied.VectorToWorldSpace(axisLocal)), -1, 1));
+				twist = twistAbout(applied, axisLocal);
+			}
 		}
 
 		// Head: looks at the front target before the impact, then follows the blade tip by 30%; yaw limited.
@@ -858,7 +871,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 				leg.hip.Transform = leg.hip.Transform.Lerp(posed[0], legWeight);
 				leg.knee.Transform = leg.knee.Transform.Lerp(posed[1], legWeight);
 				leg.ankle.Transform = leg.ankle.Transform.Lerp(posed[2], legWeight);
-				if (!isLeft && leg.ankle.Attachment0 !== undefined) {
+				if (IS_STUDIO && !isLeft && leg.ankle.Attachment0 !== undefined) {
 					const ankleGoal = goal.mul(leg.ankle.Attachment1!.CFrame).Position;
 					footErr = fkWorld(leg.ankle.Attachment0, 0).Position.sub(ankleGoal).Magnitude;
 					reachR = hipBase.Position.sub(ankleGoal).Magnitude / (leg.upperToKnee.Position.Magnitude + leg.kneeToAnkle.Position.Magnitude);
@@ -867,6 +880,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		}
 
 		// Debug output.
+		if (!IS_STUDIO) return;
 		const flex = (shoulderAttach: Attachment | undefined, elbowAttach: Attachment | undefined, wristAttach: Instance | undefined): [number, number] => {
 			if (shoulderAttach === undefined || elbowAttach === undefined || wristAttach === undefined) return [0, 0];
 			const shoulderPos = fkWorld(shoulderAttach, 0).Position;
@@ -903,7 +917,10 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		return math.min(wanted, cfg.tT - 0.001);
 	}
 
-	const api: BladeAttack = {
+	const api: BladePose = {
+		cancel() {
+			if (playing) finish();
+		},
 		play() {
 			if (destroyed) return;
 			beginPlay();
@@ -911,12 +928,12 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		},
 		update(dt) {
 			if (destroyed) return;
-			const nonce = body.GetAttribute("SlashPlayNonce");
+			const nonce = IS_STUDIO ? body.GetAttribute("SlashPlayNonce") : undefined;
 			if (typeIs(nonce, "number") && nonce !== lastNonce) {
 				lastNonce = nonce;
 				api.play();
 			}
-			const freezeAttr = body.GetAttribute("SlashFreeze");
+			const freezeAttr = IS_STUDIO ? body.GetAttribute("SlashFreeze") : undefined;
 			const hold = typeIs(freezeAttr, "number") && freezeAttr >= 0 ? freezeAttr : frozen;
 			if (hold !== undefined) {
 				if (!playing) beginPlay();

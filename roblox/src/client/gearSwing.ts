@@ -4,7 +4,8 @@
 import { createBladePose } from "./bladePose";
 import type { AvatarView } from "./avatars";
 import { createLegendSlash } from "./gearLegendFx";
-import { TIER_INFO, type GearDef } from "shared/equipment";
+import { attachGearWeapon, gearWeaponTemplate } from "./gearWear";
+import { gearById, TIER_INFO, type GearDef } from "shared/equipment";
 
 const RunService = game.GetService("RunService");
 
@@ -27,6 +28,7 @@ const DEFAULTS = new Map<string, AttributeValue>([
 
 export interface GearSwing {
 	attack(): void;
+	cancel(): void;
 }
 
 /**
@@ -36,6 +38,16 @@ export interface GearSwing {
 export function standOnFeet(v: AvatarView): void {
 	const hip = v.model.FindFirstChildOfClass("Humanoid")?.HipHeight ?? 0;
 	if (hip > 0) v.footOffset = math.max(v.footOffset, hip + v.root.Size.Y / 2);
+}
+
+/** Only an installed skin may override the native weapon's attack. */
+export function equipWeaponSkin(v: AvatarView, id: string | undefined, base: Model | undefined): GearDef | undefined {
+	const skin = id !== undefined ? gearById(id) : undefined;
+	if (skin === undefined || skin.weapon !== v.lordWeapon) return undefined;
+	const weapon = gearWeaponTemplate(skin.id);
+	if (weapon === undefined) return undefined;
+	const scale = base?.GetScale() ?? 0;
+	return attachGearWeapon(v.model, weapon, scale > 0 ? v.model.GetScale() / scale : 1) ? skin : undefined;
 }
 
 /**
@@ -87,6 +99,12 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 	return {
 		attack() {
 			pose.play();
+		},
+		cancel() {
+			if (!pose.isPlaying()) return;
+			pose.cancel();
+			slash?.cancel();
+			for (const t of trails) t.Clear();
 		},
 	};
 }

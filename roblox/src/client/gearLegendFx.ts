@@ -257,6 +257,8 @@ export interface LegendSlash {
 	/** A strike starts / its blade stops cutting. */
 	begin(): void;
 	stop(): void;
+	/** A hit interrupts the strike before its normal fade. */
+	cancel(): void;
 	/** Every frame, after the pose. */
 	step(dt: number): void;
 	/** Seconds since the strike began (huge when idle). */
@@ -479,6 +481,13 @@ export function createLegendSlash(avatar: Model, weapon: BasePart, grip: Vector3
 		},
 		stop() {
 			cutting = false;
+		},
+		cancel() {
+			if (age === math.huge) return;
+			cutting = false;
+			age = math.huge;
+			paint();
+			sparks.Clear();
 		},
 		step(dt) {
 			if (age === math.huge) return;

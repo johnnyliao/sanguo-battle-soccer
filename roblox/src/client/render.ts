@@ -4,13 +4,13 @@ import { Country, SetupPlayer, Setup, SimEventLite, SnapBall, SnapPlayer, Snapsh
 import { buildPitchLayer, colourOf } from "./world";
 import { focusLord, setCameraPitch } from "./camera";
 import { SPRITES, SpriteSheet, animFor } from "./sprites";
-import { AvatarView, HITSTOP_SECONDS, PUNCH_RECOVER, TACKLE_RECOVER, drawAvatar, getAvatarTemplate, hitStop, makeAvatar, triggerAttack, triggerSpecial } from "./avatars";
+import { AvatarView, HITSTOP_SECONDS, PUNCH_RECOVER, TACKLE_RECOVER, drawAvatar, getAvatarTemplate, hitStop, isReacting, makeAvatar, triggerAttack, triggerSpecial } from "./avatars";
 import { MatchFx } from "./matchFx";
 import * as sfx from "./sfx";
 import { cheer } from "./worldCrowd";
 import type { MatchCtx } from "./matchUtil";
 import { initMatchWeapon, setMatchTrails, swingMatchWeapon } from "./matchWeapons";
-import { pauseWeaponPose } from "./weaponPose";
+import { cancelWeaponAttack, pauseWeaponPose } from "./weaponPose";
 import { makeStaminaBar, StaminaBar } from "./staminaBar";
 import { applyLook } from "./rankGear";
 import { createLookFx, type LookFx } from "./lookFx";
@@ -24,10 +24,10 @@ import { createGaleFx } from "./galeFx";
 import { handModeFor, weaponFor } from "./warlordWeapons";
 import { createWeaponFx, hideNativeWeapon, type WeaponFx } from "./weaponFx";
 import { isLordId } from "./animIds";
-import { gearById } from "shared/equipment";
+import { gearById, type GearDef } from "shared/equipment";
 import { outlineMarker } from "./gearLegendFx";
-import { createGearSwing, standOnFeet, type GearSwing } from "./gearSwing";
-import { attachGearWeapon, debugGearPieces, equipGearPieces, gearWeaponTemplate, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
+import { createGearSwing, equipWeaponSkin, standOnFeet, type GearSwing } from "./gearSwing";
+import { debugGearPieces, equipGearPieces, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
 
 /** Render this many ticks (100 ms at 60 Hz) behind the newest snapshot. */
 const INTERP_DELAY_TICKS = 6;
@@ -96,6 +96,7 @@ interface PlayerView {
 	trails: Trail[];
 	trailsOn: boolean;
 	trailUntil: number;
+	interruptibleSwing: boolean;
 	charId: string;
 	/** Sim mode of the special in use (see SetupPlayer.specialMode). */
 	specialMode: string;
@@ -449,6 +450,7 @@ export class Renderer {
 		if (t === "goal") this.lordGoal(e);
 		if (pv !== undefined && av !== undefined) {
 			if (t === "attack" || t === "slashSwing") {
+				pv.interruptibleSwing = this.setup?.players[idx]?.outfit === undefined;
 				// Blade: the slash replaces the native punch / tackle clip and weapon swing. Spear: the thrust is added on top of the native clip.
 				pv.weaponFx?.attack();
 				pv.gearSwing?.attack();
@@ -460,6 +462,7 @@ export class Renderer {
 					pv.trailUntil = math.max(pv.trailUntil, os.clock() + (tackle ? TACKLE_SWING : PUNCH_SWING) + 0.12);
 				}
 			} else if (t === "special") {
+				if (pv.gearSwing === undefined) pv.interruptibleSwing = false;
 				triggerSpecial(av);
 				// Blade lord: his own special FX (the whirl's blade fire); the native weapon is never swung for him.
 				pv.weaponFx?.special?.(pv.specialMode);
@@ -617,6 +620,15 @@ export class Renderer {
 			const stunned = act === "hitstun" && v.hitSince >= 0 && now - v.hitSince > STUN_STARS_AFTER;
 			if (stunned && !v.stunned) this.mfx.stars(i);
 			v.stunned = stunned;
+			// Consume once per attack, including late events received during a reaction.
+			if (v.interruptibleSwing && av !== undefined && isReacting(act)) {
+				v.interruptibleSwing = false;
+				av.hitStopUntil = 0;
+				if (v.gearSwing !== undefined) v.gearSwing.cancel();
+				else cancelWeaponAttack(av.model);
+				v.trailUntil = 0;
+				for (const trail of v.trails) trail.Clear();
+			}
 			if (v.trails.size() > 0) {
 				const on = now < v.trailUntil;
 				if (on !== v.trailsOn) {
@@ -724,10 +736,7 @@ export class Renderer {
 		// Collectible gear of a lord (SetupPlayer.gearPieces, per slot), unless an outfit is on. Studio QA: Workspace.DebugGear puts every slot of that item on the local lord.
 		const gearPieces = (human ? debugGearPieces() : undefined) ?? p.gearPieces;
 		const lordPieces = isLordId(p.charId) && p.outfit === undefined && hasGearPiece(gearPieces) ? gearPieces : undefined;
-		// A gear weapon shows only when its kind is the lord's own match weapon; otherwise the lord keeps his weapon and attack.
-		const weaponId = lordPieces?.weapon;
-		const weaponGear = weaponId !== undefined ? gearById(weaponId) : undefined;
-		const weaponSkin = weaponGear !== undefined && weaponGear.weapon === p.weapon ? weaponGear : undefined;
+		let weaponSkin: GearDef | undefined;
 		const chestId = lordPieces?.chest;
 		const chestGear = chestId !== undefined ? gearById(chestId) : undefined;
 		if (template !== undefined) {
@@ -768,11 +777,7 @@ export class Renderer {
 				// After the look: applyLook clears the gear parts and unhides the hair, so the armour (and its hair hiding) goes on last.
 				if (hasArmourPiece(lordPieces)) equipGearPieces(avatar.model, gear, lordPieces);
 				standOnFeet(avatar);
-				if (weaponSkin !== undefined) {
-					const weapon = gearWeaponTemplate(weaponSkin.id);
-					const templateScale = template.GetScale();
-					if (weapon !== undefined) attachGearWeapon(avatar.model, weapon, templateScale > 0 ? avatar.model.GetScale() / templateScale : 1);
-				}
+				weaponSkin = equipWeaponSkin(avatar, lordPieces.weapon, template);
 			}
 			body.Transparency = 1;
 			head.Transparency = 1;
@@ -875,6 +880,7 @@ export class Renderer {
 			trails,
 			trailsOn: false,
 			trailUntil: 0,
+			interruptibleSwing: false,
 			charId: p.charId,
 			specialMode: p.specialMode ?? "",
 			team: p.team,
