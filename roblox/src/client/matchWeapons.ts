@@ -2,7 +2,10 @@
 // weapon trails that are switched on during attacks. Swords and fans keep their hand weld.
 import { colorOf } from "./actor";
 import * as fx from "./fx";
-import type { LordWeapon } from "shared/net";
+import { TICK_RATE, type LordWeapon } from "shared/net";
+import { LORD_PUNCH_TICKS, lordPunchAge, playLordPunch, type AvatarView } from "./avatars";
+import type { GearSwing } from "./gearSwing";
+import { createLordAttackFx } from "./lordAttackFx";
 import { initWeaponPose, startWeaponAttack } from "./weaponPose";
 import { weaponPoseIdFor } from "./weapons";
 
@@ -48,4 +51,37 @@ export function setMatchTrails(trails: Trail[], on: boolean): void {
 /** Starts the scripted weapon swing (no-op for sword / fan classes); `len` in seconds. */
 export function swingMatchWeapon(model: Model, len: number, recover?: number): void {
 	startWeaponAttack(model, len, recover);
+}
+
+export interface LordPunch {
+	/** Returns the duration of the native trail. Gear swords control their own trails. */
+	play(): number;
+	cancel(): void;
+	destroy(): void;
+}
+
+/** Same strike, trail window and effects in the match and in the preview. */
+export function createLordPunch(v: AvatarView, swing: GearSwing | undefined): LordPunch {
+	const kind = v.lordWeapon ?? "sword";
+	const effects = createLordAttackFx(v.model, kind);
+	const thrustLength = LORD_PUNCH_TICKS.spear / TICK_RATE;
+	const thrustAge = () => v.curKey === "lordPunch" ? lordPunchAge(v, os.clock()) : thrustLength;
+	return {
+		play() {
+			effects.play();
+			if (swing !== undefined) {
+				swing.attack();
+				return 0;
+			}
+			playLordPunch(v, kind);
+			if (kind === "spear") startWeaponAttack(v.model, thrustLength, undefined, thrustAge);
+			return (kind === "sword" ? 15 : kind === "spear" ? 11 : 8) / TICK_RATE;
+		},
+		cancel() {
+			effects.cancel();
+		},
+		destroy() {
+			effects.destroy();
+		},
+	};
 }

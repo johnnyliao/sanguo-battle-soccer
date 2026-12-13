@@ -9,7 +9,7 @@ import { MatchFx } from "./matchFx";
 import * as sfx from "./sfx";
 import { cheer } from "./worldCrowd";
 import type { MatchCtx } from "./matchUtil";
-import { initMatchWeapon, setMatchTrails, swingMatchWeapon } from "./matchWeapons";
+import { createLordPunch, initMatchWeapon, setMatchTrails, swingMatchWeapon, type LordPunch } from "./matchWeapons";
 import { cancelWeaponAttack, pauseWeaponPose } from "./weaponPose";
 import { makeStaminaBar, StaminaBar } from "./staminaBar";
 import { applyLook } from "./rankGear";
@@ -107,6 +107,7 @@ interface PlayerView {
 	gear: Folder | undefined;
 	/** Sword attack of the worn collectible gear (replaces the stock attack). */
 	gearSwing: GearSwing | undefined;
+	lordPunch: LordPunch | undefined;
 	/** Outfit armour FX (inferno: dragon-head flames, cape and feet fire; gale: wind). Set only for a lord wearing one of those outfits. */
 	infernoFx: InfernoMatchFx | undefined;
 	/** Outfit weapon (blade attack or spear thrust, weapon fire). Set for a lord whose outfit has a weapon. */
@@ -320,6 +321,7 @@ export class Renderer {
 			if (old?.gear !== undefined) releaseInfernoBody(old.gear);
 			old?.infernoFx?.destroy();
 			old?.weaponFx?.destroy();
+			old?.lordPunch?.destroy();
 		}
 		this.actors.ClearAllChildren();
 		this.arrow?.destroy();
@@ -435,12 +437,14 @@ export class Renderer {
 	}
 
 	private applyEvent(e: SimEventLite): void {
-		if (this.isAudible(e)) sfx.onEvent(e, (i) => this.players[i]?.charId);
+		if (this.isAudible(e)) sfx.onEvent(e, (i) => this.players[i]?.charId, (i) =>
+			this.setup?.players[i]?.outfit === undefined ? this.players[i]?.avatar?.lordWeapon : undefined);
 		if (e.type === "goal" || (e.type === "pkResult" && e["outcome"] === "goal")) cheer(3);
 		const t = e.type;
 		const idx = (e["playerIdx"] as number | undefined) ?? -1;
 		const pv = idx >= 0 ? this.players[idx] : undefined;
 		const av = pv?.avatar;
+		const lordPunch = t === "attack" && e["kind"] === "punch" ? pv?.lordPunch : undefined;
 		if (t === "special") pv?.look?.special();
 		if (t === "hit") this.hitStopAttacker(e);
 		if (t === "whistle" && e["reason"] === "kickoff" && !this.entranceDone) {
@@ -449,19 +453,26 @@ export class Renderer {
 		}
 		if (t === "goal") this.lordGoal(e);
 		if (pv !== undefined && av !== undefined) {
-			if (t === "attack" || t === "slashSwing") {
+			if (lordPunch !== undefined) {
+				pv.interruptibleSwing = true;
+				pv.trailUntil = os.clock() + lordPunch.play();
+			} else if (t === "attack" || t === "slashSwing") {
 				pv.interruptibleSwing = this.setup?.players[idx]?.outfit === undefined;
+				pv.lordPunch?.cancel();
+				const tackle = t === "attack" && e["kind"] === "tackle";
 				// Blade: the slash replaces the native punch / tackle clip and weapon swing. Spear: the thrust is added on top of the native clip.
 				pv.weaponFx?.attack();
-				pv.gearSwing?.attack();
-				if (pv.gearSwing === undefined && pv.weaponFx?.kind !== "blade" && pv.weaponFx?.kind !== "fan") {
-					const tackle = t === "attack" && (e["kind"] as string | undefined) === "tackle";
+				if (tackle) pv.gearSwing?.cancel();
+				else pv.gearSwing?.attack(true);
+				if ((tackle || pv.gearSwing === undefined) && pv.weaponFx?.kind !== "blade" && pv.weaponFx?.kind !== "fan") {
 					const soft = pv.weaponFx?.kind !== "spear";
 					triggerAttack(av, soft);
 					swingMatchWeapon(av.model, tackle ? TACKLE_SWING : PUNCH_SWING, soft ? (tackle ? TACKLE_RECOVER : PUNCH_RECOVER) : undefined);
 					pv.trailUntil = math.max(pv.trailUntil, os.clock() + (tackle ? TACKLE_SWING : PUNCH_SWING) + 0.12);
 				}
 			} else if (t === "special") {
+				pv.lordPunch?.cancel();
+				pv.gearSwing?.cancel();
 				if (pv.gearSwing === undefined) pv.interruptibleSwing = false;
 				triggerSpecial(av);
 				// Blade lord: his own special FX (the whirl's blade fire); the native weapon is never swung for him.
@@ -473,7 +484,7 @@ export class Renderer {
 				}
 			}
 		}
-		this.mfx.onEvent(e);
+		this.mfx.onEvent(e, lordPunch !== undefined);
 	}
 
 	/** Hit stop on the attacker of a landed punch / tackle: his clip and scripted weapon freeze briefly. Blade / fan / spear lords are left alone. */
@@ -484,6 +495,11 @@ export class Renderer {
 		const pv = idx >= 0 ? this.players[idx] : undefined;
 		const av = pv?.avatar;
 		if (pv === undefined || av === undefined) return;
+		// Gear blades have their own pause. A delayed fan projectile must not pause the next cast.
+		if (kind === "punch" && pv.lordPunch !== undefined) {
+			if (av.curKey === "lordPunch" && av.lordWeapon !== "fan") hitStop(av);
+			return;
+		}
 		const wk = pv.weaponFx?.kind;
 		if (wk === "blade" || wk === "fan" || wk === "spear") return;
 		hitStop(av);
@@ -624,6 +640,7 @@ export class Renderer {
 			if (v.interruptibleSwing && av !== undefined && isReacting(act)) {
 				v.interruptibleSwing = false;
 				av.hitStopUntil = 0;
+				v.lordPunch?.cancel();
 				if (v.gearSwing !== undefined) v.gearSwing.cancel();
 				else cancelWeaponAttack(av.model);
 				v.trailUntil = 0;
@@ -791,6 +808,7 @@ export class Renderer {
 		// The blade lord's native weapon is hidden by its FX, so it gets no weapon trails.
 		if (avatar !== undefined && weaponFx?.kind !== "blade" && weaponFx?.kind !== "fan") trails = initMatchWeapon(avatar.model, p.charId, avatar.root, p.weapon);
 		const gearSwing = avatar !== undefined && weaponSkin !== undefined ? createGearSwing(avatar, weaponSkin, trails) : undefined;
+		const lordPunch = avatar !== undefined && p.outfit === undefined && isLordId(p.charId) ? createLordPunch(avatar, gearSwing) : undefined;
 		if (gearSwing !== undefined) trails = []; // switched by the slash itself
 
 		const sheet = SPRITES[p.charId];
@@ -887,6 +905,7 @@ export class Renderer {
 			look,
 			gear,
 			gearSwing,
+			lordPunch,
 			infernoFx,
 			weaponFx,
 		};

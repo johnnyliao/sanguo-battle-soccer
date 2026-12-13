@@ -1,7 +1,7 @@
 // Match sound effects: maps sim events to Roblox Creator Store sounds (Pro Sound Effects library, licensed by Roblox
 // for use in any experience). Non-positional 2D sounds played from SoundService; each play is a short-lived clone so
 // overlapping hits don't cut each other off. Picks chosen by the user on 2026-11-26 (audition page round 1).
-import type { SimEventLite } from "shared/net";
+import type { LordWeapon, SimEventLite } from "shared/net";
 
 const SoundService = game.GetService("SoundService");
 const Debris = game.GetService("Debris");
@@ -199,13 +199,29 @@ function weaponCue(prefix: string, charId: string | undefined, fallback: string)
 	return key !== undefined && CUES[key] !== undefined ? key : fallback;
 }
 
-function cueFor(e: SimEventLite, charOf: (idx: number) => string | undefined): string | undefined {
+type WeaponOf = (idx: number) => LordWeapon | undefined;
+
+function cueFor(e: SimEventLite, charOf: (idx: number) => string | undefined, weaponOf: WeaponOf): string | undefined {
 	const t = e.type;
-	if (t === "attack") return weaponCue("swing", charOf((e["playerIdx"] as number | undefined) ?? -1), "swing");
+	if (t === "attack") {
+		const idx = (e["playerIdx"] as number | undefined) ?? -1;
+		if (e["kind"] === "punch") {
+			const weapon = weaponOf(idx);
+			if (weapon === "fan") return undefined; // windpuffSpawn plays the swish at release.
+			if (weapon === "sword") return "swing_sword";
+		}
+		return weaponCue("swing", charOf(idx), "swing");
+	}
 	if (t === "hit") {
 		const kind = e["kind"] as string | undefined;
 		if (kind === "tackle" || kind === "special") return "heavy";
-		return weaponCue("hit", charOf((e["attackerIdx"] as number | undefined) ?? -1), "punch");
+		const idx = (e["attackerIdx"] as number | undefined) ?? -1;
+		const weapon = weaponOf(idx);
+		if (kind === "punch" && weapon !== undefined) {
+			// The same fan contact also emits windpuffHit, which carries its own sound.
+			return weapon === "fan" ? undefined : `hit_${weapon}`;
+		}
+		return weaponCue("hit", charOf(idx), "punch");
 	}
 	if (t === "icePulse") {
 		const v = e["victimIdxs"];
@@ -216,7 +232,7 @@ function cueFor(e: SimEventLite, charOf: (idx: number) => string | undefined): s
 }
 
 /** Plays the sound for one sim event (no-op for events without a sound). charOf maps a player index to its charId. */
-export function onEvent(e: SimEventLite, charOf: (idx: number) => string | undefined): void {
-	const key = cueFor(e, charOf);
+export function onEvent(e: SimEventLite, charOf: (idx: number) => string | undefined, weaponOf: WeaponOf): void {
+	const key = cueFor(e, charOf, weaponOf);
 	if (key !== undefined) play(key);
 }

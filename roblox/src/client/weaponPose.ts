@@ -49,6 +49,8 @@ interface Ctl {
 	pauseUntil: number;
 	elapsed: number;
 	attacking: boolean;
+	/** Ordinary lord spear: the animation drives translation, the shaft stays in the hand. */
+	lordThrust: (() => number) | undefined;
 	/** Forced forward-level pose (spear lunge in the special). */
 	hold: boolean;
 	/** Alternate rest pose (hand held high: weapon points forward-down, away from the face). */
@@ -177,9 +179,10 @@ function step(model: Model, c: Ctl, dt: number): void {
 	}
 	let t = 0;
 	if (c.attacking) {
-		if (os.clock() >= c.pauseUntil) c.elapsed += dt * fx.getTimeScale();
+		if (c.lordThrust !== undefined) c.elapsed = c.lordThrust();
+		else if (os.clock() >= c.pauseUntil) c.elapsed += dt * fx.getTimeScale();
 		t = attackPhase(c);
-		if (c.elapsed >= attackEnd(c) + 0.2) c.attacking = false;
+		if (c.elapsed >= attackEnd(c) + (c.lordThrust !== undefined ? 0 : 0.2)) c.attacking = false;
 	}
 	const look = c.root.CFrame.LookVector;
 	const flat = new Vector3(look.X, 0, look.Z);
@@ -189,7 +192,13 @@ function step(model: Model, c: Ctl, dt: number): void {
 	for (const p of c.pieces) {
 		const hand = c.hands.get(p);
 		if (hand === undefined) continue;
-		let po = poseFor(c.cls, t, p.side, p.span, F, U, S, c.attacking, c.cls === "hammer" && c.alt);
+		let po: PoseOut;
+		if (c.lordThrust !== undefined && c.attacking) {
+			const rest = unit(U.mul(0.985).add(F.mul(0.174)));
+			const level = unit(F.add(U.mul(0.02)));
+			const reach = sm(0, 5 / 22, t) * (1 - sm(10 / 22, 1, t));
+			po = { d: nlerp(rest, level, reach), n: S, off: Vector3.zero };
+		} else po = poseFor(c.cls, t, p.side, p.span, F, U, S, c.attacking, c.cls === "hammer" && c.alt);
 		if (c.hold) po = { d: unit(F.add(U.mul(0.02))), n: S, off: F.mul(1.6) };
 		const d = po.d;
 		let n = po.n.sub(d.mul(po.n.Dot(d)));
@@ -209,7 +218,7 @@ export function initWeaponPose(model: Model, charId: string, root: BasePart): vo
 	if (cls === undefined) return;
 	const weapon = model.FindFirstChild("Weapon");
 	if (weapon === undefined) return;
-	const c: Ctl = { cls, root, pieces: [], hands: new Map<Piece, Attachment>(), conn: undefined, len: 1, recover: 0, pauseUntil: 0, elapsed: 0, attacking: false, hold: false, alt: charId === "sunce" };
+	const c: Ctl = { cls, root, pieces: [], hands: new Map<Piece, Attachment>(), conn: undefined, len: 1, recover: 0, pauseUntil: 0, elapsed: 0, attacking: false, lordThrust: undefined, hold: false, alt: charId === "sunce" };
 	const k = WSCALE[charId];
 	if (k !== undefined) {
 		const all: Instance[] = [weapon];
@@ -274,9 +283,11 @@ export function weaponClassOf(charId: string): string | undefined {
 }
 
 /** Starts the scripted attack; `len` is the attack clip length in clip seconds. `recover` (s) optionally eases the swing out after the impact. */
-export function startWeaponAttack(model: Model, len: number, recover?: number): void {
+export function startWeaponAttack(model: Model, len: number, recover?: number, lordThrust?: () => number): void {
 	const c = ctls.get(model);
 	if (c === undefined) return;
+	c.lordThrust = c.cls === "spear" ? lordThrust : undefined;
+	if (c.lordThrust !== undefined) c.pauseUntil = 0;
 	c.len = len;
 	c.recover = recover ?? 0;
 	c.elapsed = 0;

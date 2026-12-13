@@ -2,6 +2,7 @@
 // moves (the sword stays in the fist as held at rest); the arm, wrist and body carry it. An earlier version turned the blade
 // inside the fist over the stock clip, which ended in a reversed grip.
 import { createBladePose } from "./bladePose";
+import { getTimeScale } from "./fx";
 import type { AvatarView } from "./avatars";
 import { createLegendSlash } from "./gearLegendFx";
 import { attachGearWeapon, gearWeaponTemplate } from "./gearWear";
@@ -27,7 +28,8 @@ const DEFAULTS = new Map<string, AttributeValue>([
 ]);
 
 export interface GearSwing {
-	attack(): void;
+	/** Basic attacks cut twice. Tackles and special swings retain their single cut. */
+	attack(single?: boolean): void;
 	cancel(): void;
 }
 
@@ -87,7 +89,8 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 		if (weld.IsDescendantOf(game)) {
 			// Studio QA: Workspace.DebugFxHold = seconds after the start of a strike at which a legendary slash freezes.
 			const hold = RunService.IsStudio() && slash !== undefined && slash.age() < 10 ? game.Workspace.GetAttribute("DebugFxHold") : undefined;
-			const step = typeIs(hold, "number") && slash !== undefined ? math.clamp(hold - slash.age(), 0, dt) : dt;
+			const elapsed = dt * getTimeScale();
+			const step = typeIs(hold, "number") && slash !== undefined ? math.clamp(hold - slash.age(), 0, elapsed) : elapsed;
 			pose.update(step);
 			slash?.step(step);
 			return;
@@ -97,8 +100,10 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 		slash?.destroy();
 	});
 	return {
-		attack() {
-			pose.play();
+		attack(single = false) {
+			for (const t of trails) t.Lifetime = single ? 0.22 : 0.11;
+			if (single) pose.play();
+			else pose.playCombo();
 		},
 		cancel() {
 			if (!pose.isPlaying()) return;

@@ -1,7 +1,7 @@
 import { SLOTS, type LookMap } from "shared/cosmetics";
 import type { LordClass } from "shared/game/data";
-import { drawAvatar, makeAvatar, PUNCH_RECOVER, triggerAttack, type AvatarView } from "./avatars";
-import { initMatchWeapon, setMatchTrails, swingMatchWeapon } from "./matchWeapons";
+import { drawAvatar, makeAvatar, type AvatarView } from "./avatars";
+import { createLordPunch, initMatchWeapon, setMatchTrails, type LordPunch } from "./matchWeapons";
 import { shakeOffset } from "./fx";
 import { equipInfernoArmor, refitInfernoArmor } from "./infernoArmor";
 import type { AttackVariant } from "./bladeAttack";
@@ -12,9 +12,9 @@ import { handModeFor, weaponFor } from "./warlordWeapons";
 import { createWeaponFx, type WeaponFx } from "./weaponFx";
 import { createLookFx, type LookFx } from "./lookFx";
 import { applyLook } from "./rankGear";
-import { allPieces, gearById, GEAR_PIECE_SLOTS, type GearPieces } from "shared/equipment";
+import { allPieces, gearById, GEAR_PIECE_SLOTS, type GearDef, type GearPieces } from "shared/equipment";
 import type { LordWeapon } from "shared/net";
-import { createGearSwing, equipWeaponSkin, standOnFeet, type GearSwing } from "./gearSwing";
+import { createGearSwing, equipWeaponSkin, standOnFeet } from "./gearSwing";
 import { equipGearPieces, hasArmourPiece, hasGearPiece, updateGearCape, withoutArmour } from "./gearWear";
 
 const Lighting = game.GetService("Lighting");
@@ -31,8 +31,6 @@ const FOV = 42;
 const VIEW_ANGLE = { front: 0, side: math.pi / 2, back: math.pi };
 
 type View = keyof typeof VIEW_ANGLE;
-/** Same strike time as a match punch (render.ts PUNCH_SWING). */
-const PUNCH_SWING = 0.15;
 
 type Effect = "entrance" | "goal" | "attack";
 type Fit = { id: string; depth: number; offsetY: number };
@@ -263,8 +261,7 @@ export function createPreviewStage(): PreviewStage {
 	let gearFolder: Folder | undefined;
 	// Normal attack with gear on: the match's own clip, weapon swing and trails.
 	let gearTrails: Trail[] = [];
-	let gearSwing: GearSwing | undefined;
-	let swingUntil = 0;
+	let lordPunch: LordPunch | undefined;
 	let trailUntil = 0;
 	// The lord template the base avatar is cloned from (rebuilt on every gear change); baseOwned = a default rig we made.
 	let baseTemplate: Model | undefined;
@@ -322,8 +319,8 @@ export function createPreviewStage(): PreviewStage {
 		const old = gearFolder;
 		gearFolder = undefined;
 		gearTrails = [];
-		gearSwing = undefined;
-		swingUntil = 0;
+		lordPunch?.destroy();
+		lordPunch = undefined;
 		trailUntil = 0;
 		if (old === undefined) return;
 		old.Destroy();
@@ -337,6 +334,8 @@ export function createPreviewStage(): PreviewStage {
 		avatar = undefined;
 		if (destroyed || baseTemplate === undefined) return;
 		avatar = makeAvatar(baseTemplate, folder, LORD_HEIGHT, charId, undefined, gearWeapon);
+		// Put the stock spear in its match stance before the first swing.
+		if (gearPieces === undefined && gearWeapon === "spear") ensureLordPunch();
 	}
 
 	/** The same worn pieces slot by slot (two undefined counts as the same). */
@@ -389,6 +388,14 @@ export function createPreviewStage(): PreviewStage {
 		lookFx = undefined;
 	}
 
+	function ensureLordPunch(skin?: GearDef): void {
+		if (avatar === undefined || lordPunch !== undefined || outfit !== "none") return;
+		gearTrails = initMatchWeapon(avatar.model, charId, avatar.root, gearWeapon);
+		const swing = skin !== undefined ? createGearSwing(avatar, skin, gearTrails) : undefined;
+		lordPunch = createLordPunch(avatar, swing);
+		if (swing !== undefined) gearTrails = []; // The slash drives its own trails.
+	}
+
 	function refreshLook(): void {
 		if (destroyed || avatar === undefined) return;
 		if (outfit !== "none") {
@@ -432,10 +439,7 @@ export function createPreviewStage(): PreviewStage {
 			gearFolder = gear;
 			if (hasArmourPiece(gearPieces)) equipGearPieces(avatar.model, gear, gearPieces);
 			standOnFeet(avatar);
-			const weaponSkin = equipWeaponSkin(avatar, gearPieces.weapon, baseTemplate);
-			gearTrails = initMatchWeapon(avatar.model, charId, avatar.root, gearWeapon);
-			setMatchTrails(gearTrails, false);
-			gearSwing = weaponSkin !== undefined ? createGearSwing(avatar, weaponSkin, gearTrails) : undefined;
+			ensureLordPunch(equipWeaponSkin(avatar, gearPieces.weapon, baseTemplate));
 		}
 		fxModel?.Destroy();
 		fxModel = new Instance("Model");
@@ -454,7 +458,7 @@ export function createPreviewStage(): PreviewStage {
 		clearOutfit();
 		outfit = nextOutfit;
 		pending = undefined;
-		if (gearPieces !== undefined) {
+		if (gearPieces !== undefined || gearWeapon !== undefined || lordPunch !== undefined) {
 			// An outfit replaces the gear: the base avatar is cloned again without it (and without the camp weapon kind).
 			gearPieces = undefined;
 			gearWeapon = undefined;
@@ -466,17 +470,15 @@ export function createPreviewStage(): PreviewStage {
 	function playEffect(effect: Effect): void {
 		if (destroyed) return;
 		if (effect === "attack") {
-			if (gearSwing !== undefined) {
-				gearSwing.attack();
+			if (avatar === undefined) {
+				pending = effect;
 				return;
 			}
-			if (gearFolder !== undefined && avatar !== undefined) {
-				const now = os.clock();
-				triggerAttack(avatar);
-				swingMatchWeapon(avatar.model, PUNCH_SWING, PUNCH_RECOVER);
-				swingUntil = now + PUNCH_SWING + PUNCH_RECOVER;
-				trailUntil = now + PUNCH_SWING + 0.12;
-				setMatchTrails(gearTrails, true);
+			ensureLordPunch();
+			if (lordPunch !== undefined) {
+				const duration = lordPunch.play();
+				trailUntil = os.clock() + duration;
+				setMatchTrails(gearTrails, duration > 0);
 				return;
 			}
 			weaponFx?.attack();
@@ -515,7 +517,7 @@ export function createPreviewStage(): PreviewStage {
 			const now = os.clock();
 			// Give the existing gait controller a steady foot speed without moving the avatar off the turntable.
 			avatar.lastFoot = running ? CENTER.sub(FACING.mul(7 * (now - avatar.lastClock))) : CENTER;
-			drawAvatar(avatar, CENTER, FACING.X, FACING.Z, gearFolder !== undefined && now < swingUntil ? "punch" : "normal", now);
+			drawAvatar(avatar, CENTER, FACING.X, FACING.Z, "normal", now);
 			if (trailUntil > 0 && now >= trailUntil) {
 				trailUntil = 0;
 				setMatchTrails(gearTrails, false);

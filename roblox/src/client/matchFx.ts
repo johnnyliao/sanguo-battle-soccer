@@ -70,10 +70,10 @@ export class MatchFx {
 		this.hitCount = 0;
 	}
 
-	onEvent(e: SimEventLite): void {
+	onEvent(e: SimEventLite, lordPunch = false): void {
 		this.ensureRoot();
 		const t = e.type;
-		if (t === "attack") this.attack(e);
+		if (t === "attack" && !lordPunch) this.attack(e);
 		else if (t === "hit") this.hit(e);
 		else if (t === "down") this.down(e);
 		else if (t === "special") {

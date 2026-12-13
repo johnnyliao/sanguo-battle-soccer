@@ -23,6 +23,7 @@
  * leg layer is off (upper body only) so feet are not locked while running.
  */
 import type { BladeAttack, BladeAttackOptions } from "./bladeAttack";
+import { LORD_SWORD_ACTIVE_FROM, LORD_SWORD_ACTIVE_TO, LORD_SWORD_SECOND_DELAY, TICK_HZ } from "shared/game/sim/constants";
 import { findJoint, findLeg, hingeFrame, numberAttr, placeElbow, smooth, solveLeg, twistAbout } from "./warlordRig";
 import type { Leg } from "./warlordRig";
 
@@ -377,6 +378,30 @@ interface Aim {
 
 interface BladePose extends BladeAttack {
 	cancel(): void;
+	playCombo(): void;
+}
+
+// Gear swords traverse the fitted IK keys out and back. Keep the original single-cut
+// timeline (and its attributes) intact for outfits, tackles and the Studio pose tools.
+const FIRST = (LORD_SWORD_ACTIVE_FROM + LORD_SWORD_ACTIVE_TO) / 2;
+const SECOND = LORD_SWORD_ACTIVE_FROM + LORD_SWORD_SECOND_DELAY;
+const TURN = (FIRST + SECOND) / 2;
+const RELEASE = SECOND + 4;
+const REST = RELEASE + 11;
+
+function comboTime(c: Cfg, start: number, tick: number): number {
+	// A short pause on each contact. Rush through the wind-up, then use the
+	// calibrated mid key so the cut spans several frames even at full speed.
+	if (tick < 1.5) return mix(start, c.tW, tick / 1.5);
+	if (tick < FIRST - 1) return mix(c.tW, c.tM, (tick - 1.5) / (FIRST - 2.5));
+	if (tick < FIRST) return mix(c.tM, c.tI, tick - FIRST + 1);
+	if (tick < FIRST + 1) return c.tI;
+	if (tick < TURN) return mix(c.tH, c.tF, (tick - FIRST - 1) / (TURN - FIRST - 1));
+	if (tick < SECOND) return mix(c.tF, c.tH, (tick - TURN) / (SECOND - TURN));
+	if (tick < SECOND + 1) return c.tI;
+	if (tick < SECOND + 2) return mix(c.tI, c.tM, tick - SECOND - 1);
+	if (tick < RELEASE) return mix(c.tM, c.tW, (tick - SECOND - 2) / 2);
+	return c.tW * (REST - tick) / (REST - RELEASE);
 }
 
 /** `template` is the weapon's LookMeshes entry (Slash*, BladeDir, EdgeDir, BladeEnd attributes); the caller picks it. */
@@ -420,6 +445,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	let playing = false;
 	let destroyed = false;
 	let time = 0;
+	let comboTick: number | undefined;
+	let comboStart = 0;
 	let frozen: number | undefined;
 	let inSlash = false;
 	let impacted = false;
@@ -489,7 +516,10 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	}
 
 	function syncEvents(): void {
-		setSlash(time >= cfg.tW && time < cfg.tF);
+		// Include the far endpoint so even at 15 fps both cuts get two ribbon samples.
+		setSlash(comboTick !== undefined
+			? comboTick >= 1.5 && comboTick <= RELEASE
+			: time >= cfg.tW && time < cfg.tF);
 		if (time < cfg.tW - K.burstBefore) burst = false;
 		else if (!burst) {
 			burst = true;
@@ -714,6 +744,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 
 	function finish(): void {
 		playing = false;
+		comboTick = undefined;
 		restore();
 		pinnedFoot = undefined;
 		handRel = undefined;
@@ -921,8 +952,21 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		cancel() {
 			if (playing) finish();
 		},
+		playCombo() {
+			if (destroyed) return;
+			// A repeat can land before the arm has settled. Pick up from the
+			// current pose and keep the running leg blend across that transition.
+			comboStart = playing ? time : 0;
+			const legBlend = playing ? gate : 1;
+			beginPlay();
+			gate = legBlend;
+			comboTick = 0;
+			setSlash(false);
+			time = comboStart;
+		},
 		play() {
 			if (destroyed) return;
+			comboTick = undefined;
 			beginPlay();
 			setTime(0);
 		},
@@ -941,6 +985,22 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 				return;
 			}
 			if (!playing) return;
+			if (comboTick !== undefined) {
+				if (dt <= 0) return;
+				const prev = comboTick;
+				comboTick += dt * TICK_HZ;
+				if (comboTick >= REST) {
+					finish();
+					return;
+				}
+				// Split the two ribbons even if a frame skipped the turnaround.
+				if (prev <= TURN && comboTick > TURN) setSlash(false);
+				// Display a skipped contact for one frame without delaying subsequent beats.
+				const contact = prev < FIRST && comboTick >= FIRST && comboTick < TURN
+					|| prev < SECOND && comboTick >= SECOND && comboTick < RELEASE;
+				setTime(contact ? cfg.tI : comboTime(cfg, comboStart, comboTick));
+				return;
+			}
 			const upcoming = time + dt;
 			if (upcoming >= cfg.tT) {
 				finish();

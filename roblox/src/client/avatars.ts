@@ -1,5 +1,5 @@
 // 3D R15 avatar models for match players. Templates are cloned from ReplicatedStorage.Avatars (copied there by server/avatars.server.ts).
-import type { LordWeapon } from "shared/net";
+import { TICK_RATE, type LordWeapon } from "shared/net";
 import { CHAR_ANIMS, SHARED_ANIMS, animsFor, isLordId, isSoldierId } from "./animIds";
 import { attachWeapons } from "./weapons";
 
@@ -87,7 +87,7 @@ export interface AvatarView {
 	noAttackClip: boolean;
 	/** Action clips (attack / special / hit / knockdown / ...) loaded once per asset id. */
 	tracks: Map<string, AnimationTrack>;
-	/** Current action key ("" = none): attack | hit | stun | down | dive | getup | charge | special. */
+	/** Current action key ("" = none): attack | lordPunch | hit | stun | down | dive | getup | charge | special. */
 	curKey: string;
 	curTrack: AnimationTrack | undefined;
 	curSince: number;
@@ -456,6 +456,47 @@ function attackSpeed(v: AvatarView, t: AnimationTrack): number {
 	return math.max(0.2, (t.Length * (1 - ATTACK_SLOW_AT)) / v.curRecover);
 }
 
+/** Drive the existing lord clips from the same 60 Hz timeline as their strikes. */
+export const LORD_PUNCH_TICKS: Record<LordWeapon, number> = { sword: 21, spear: 22, fan: 19 };
+
+function lordPunchPhase(kind: LordWeapon, frame: number): number {
+	const ease = (from: number, to: number) => {
+		const x = math.clamp((frame - from) / (to - from), 0, 1);
+		return x * x * (3 - 2 * x);
+	};
+	if (kind === "sword") {
+		// Cross the contact frame in both directions at ticks 4 and 12. Ease into the reversal.
+		if (frame < 8) return 0.9 * ease(0, 8);
+		if (frame < 12) return 0.9 - 0.45 * ease(8, 12);
+		return 0.45 * (1 - ease(12, LORD_PUNCH_TICKS.sword));
+	}
+	if (kind === "spear") {
+		// Draw, extend, briefly stay at full reach, then pull the hand back.
+		return 0.12 * ease(0, 3) + 0.33 * ease(3, 5) + 0.07 * ease(5, 10) + 0.47 * ease(10, LORD_PUNCH_TICKS.spear);
+	}
+	// Release the gust on tick 4. The fan follows through before settling.
+	return 0.45 * ease(0, 4) + 0.32 * ease(4, 9) + 0.22 * ease(9, LORD_PUNCH_TICKS.fan);
+}
+
+export function playLordPunch(v: AvatarView, kind: LordWeapon): void {
+	v.seenAttack = v.attackSeq;
+	v.hitStopUntil = 0;
+	startCur(v, "lordPunch", animsFor(v.charId, kind)?.attack, false, LORD_PUNCH_TICKS[kind] / TICK_RATE, 0, os.clock());
+	v.curTrack?.AdjustSpeed(0);
+}
+
+const LORD_HIT_STOP = 1.5 / TICK_RATE;
+
+/** The weapon and hand share one clock. A real impact briefly holds it, then rejoins the original timeline. */
+export function lordPunchAge(v: AvatarView, now: number): number {
+	const age = math.max(0, now - v.curSince);
+	const after = now - v.hitStopUntil;
+	if (after >= 2.5 / TICK_RATE) return age;
+	if (after < 0) return math.max(0, age - after - LORD_HIT_STOP);
+	const u = after * TICK_RATE / 2.5;
+	return math.max(0, age - LORD_HIT_STOP * (1 - u * u * (3 - 2 * u)));
+}
+
 function tickCur(v: AvatarView): void {
 	const t = v.curTrack;
 	if (t === undefined || t.Length <= 0) return;
@@ -490,6 +531,14 @@ export function isReacting(act: string): boolean {
 
 /** Maps the snapshot action to an action clip (priority over idle / run) and starts / stops it on changes. */
 function updateAction(v: AvatarView, act: string, now: number): void {
+	if (v.curKey === "lordPunch" && v.attackSeq === v.seenAttack && !v.specialPending && (act === "punch" || act === "normal")) {
+		const age = lordPunchAge(v, now);
+		if (age < v.curSecs) {
+			const track = v.curTrack;
+			if (track !== undefined && track.Length > 0) track.TimePosition = track.Length * lordPunchPhase(v.lordWeapon ?? "sword", age * TICK_RATE);
+		} else stopCur(v);
+		return;
+	}
 	const ca = animsFor(v.charId, v.lordWeapon);
 	let want = "";
 	if (act === "down") want = "down";
@@ -573,6 +622,11 @@ export function triggerAttack(v: AvatarView, soft = true): void {
 
 /** Hit stop: freezes the attack clip for HITSTOP_SECONDS (its speed comes back on the draws after that). No-op for other clips. */
 export function hitStop(v: AvatarView): void {
+	if (v.curKey === "lordPunch") {
+		const now = os.clock();
+		if (now >= v.hitStopUntil + 2.5 / TICK_RATE) v.hitStopUntil = now + LORD_HIT_STOP;
+		return;
+	}
 	const t = v.curTrack;
 	if (v.curKey !== "attack" || t === undefined) return;
 	v.hitStopUntil = os.clock() + HITSTOP_SECONDS;
