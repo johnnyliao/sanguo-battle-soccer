@@ -85,14 +85,17 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 		},
 	});
 	v.noAttackClip = true;
+	const clock = v.previewAttackClock;
+	let last = clock?.time ?? 0;
 	const conn = RunService.RenderStepped.Connect((dt) => {
 		if (weld.IsDescendantOf(game)) {
 			// Studio QA: Workspace.DebugFxHold = seconds after the start of a strike at which a legendary slash freezes.
 			const hold = RunService.IsStudio() && slash !== undefined && slash.age() < 10 ? game.Workspace.GetAttribute("DebugFxHold") : undefined;
-			const elapsed = dt * getTimeScale();
+			const elapsed = clock !== undefined ? clock.time - last : dt * getTimeScale();
+			if (clock !== undefined) last = clock.time;
 			const step = typeIs(hold, "number") && slash !== undefined ? math.clamp(hold - slash.age(), 0, elapsed) : elapsed;
 			pose.update(step);
-			slash?.step(step);
+			slash?.step(step, clock?.speed);
 			return;
 		}
 		conn.Disconnect();
@@ -101,7 +104,8 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 	});
 	return {
 		attack(single = false) {
-			for (const t of trails) t.Lifetime = single ? 0.22 : 0.11;
+			if (clock !== undefined) last = clock.time;
+			for (const t of trails) t.Lifetime = (single ? 0.22 : 0.11) / (clock?.speed ?? 1);
 			if (single) pose.play();
 			else pose.playCombo();
 		},

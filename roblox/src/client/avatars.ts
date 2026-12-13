@@ -52,7 +52,14 @@ const ATTACK_SLOW_AT = 0.45;
 /** Hit stop (s): an attacker's swing freezes this long when a punch / tackle lands. */
 export const HITSTOP_SECONDS = 0.045;
 
+/** Local to one preview. Advances only the ordinary lord attack and its effects. */
+export interface PreviewAttackClock {
+	time: number;
+	speed: number;
+}
+
 export interface AvatarView {
+	previewAttackClock?: PreviewAttackClock;
 	model: Model;
 	root: BasePart;
 	footOffset: number;
@@ -481,7 +488,7 @@ function lordPunchPhase(kind: LordWeapon, frame: number): number {
 export function playLordPunch(v: AvatarView, kind: LordWeapon): void {
 	v.seenAttack = v.attackSeq;
 	v.hitStopUntil = 0;
-	startCur(v, "lordPunch", animsFor(v.charId, kind)?.attack, false, LORD_PUNCH_TICKS[kind] / TICK_RATE, 0, os.clock());
+	startCur(v, "lordPunch", animsFor(v.charId, kind)?.attack, false, LORD_PUNCH_TICKS[kind] / TICK_RATE, 0, v.previewAttackClock?.time ?? os.clock());
 	v.curTrack?.AdjustSpeed(0);
 }
 
@@ -489,6 +496,7 @@ const LORD_HIT_STOP = 1.5 / TICK_RATE;
 
 /** The weapon and hand share one clock. A real impact briefly holds it, then rejoins the original timeline. */
 export function lordPunchAge(v: AvatarView, now: number): number {
+	if (v.previewAttackClock !== undefined) return math.max(0, v.previewAttackClock.time - v.curSince);
 	const age = math.max(0, now - v.curSince);
 	const after = now - v.hitStopUntil;
 	if (after >= 2.5 / TICK_RATE) return age;

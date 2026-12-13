@@ -47,6 +47,10 @@ export interface PreviewStage {
 	setGearPieces(pieces: GearPieces | undefined, lordWeapon?: LordWeapon): void;
 	/** Wears every piece of one collectible gear item (shared/equipment.ts id, the fitting room) on the base lord; undefined takes it off. Replaces any outfit. */
 	setGear(id: string | undefined): void;
+	/** Keep collectible armour. A matching collectible weapon replaces the native one. */
+	setAttackWeapon(kind: LordWeapon): void;
+	/** Local ordinary lord attacks only, including a strike already in progress. */
+	setAttackSpeed(speed: number): void;
 	/** QA: weapon override (a warlordWeapons id such as "thunder_spear"); undefined restores the outfit's own weapon. Re-applies the outfit. */
 	setWeapon(id: string | undefined): void;
 	getOutfit(): Outfit;
@@ -262,6 +266,8 @@ export function createPreviewStage(): PreviewStage {
 	// Normal attack with gear on: the match's own clip, weapon swing and trails.
 	let gearTrails: Trail[] = [];
 	let lordPunch: LordPunch | undefined;
+	const attackClock = { time: 0, speed: 1 };
+	let attackTrails: Trail[] = [];
 	let trailUntil = 0;
 	// The lord template the base avatar is cloned from (rebuilt on every gear change); baseOwned = a default rig we made.
 	let baseTemplate: Model | undefined;
@@ -319,6 +325,7 @@ export function createPreviewStage(): PreviewStage {
 		const old = gearFolder;
 		gearFolder = undefined;
 		gearTrails = [];
+		attackTrails = [];
 		lordPunch?.destroy();
 		lordPunch = undefined;
 		trailUntil = 0;
@@ -390,9 +397,12 @@ export function createPreviewStage(): PreviewStage {
 
 	function ensureLordPunch(skin?: GearDef): void {
 		if (avatar === undefined || lordPunch !== undefined || outfit !== "none") return;
+		avatar.previewAttackClock = attackClock;
 		gearTrails = initMatchWeapon(avatar.model, charId, avatar.root, gearWeapon);
 		const swing = skin !== undefined ? createGearSwing(avatar, skin, gearTrails) : undefined;
 		lordPunch = createLordPunch(avatar, swing);
+		attackTrails = gearTrails;
+		for (const trail of attackTrails) trail.Lifetime /= attackClock.speed;
 		if (swing !== undefined) gearTrails = []; // The slash drives its own trails.
 	}
 
@@ -477,7 +487,7 @@ export function createPreviewStage(): PreviewStage {
 			ensureLordPunch();
 			if (lordPunch !== undefined) {
 				const duration = lordPunch.play();
-				trailUntil = os.clock() + duration;
+				trailUntil = attackClock.time + duration;
 				setMatchTrails(gearTrails, duration > 0);
 				return;
 			}
@@ -513,12 +523,13 @@ export function createPreviewStage(): PreviewStage {
 
 	RunService.BindToRenderStep(STEP, Enum.RenderPriority.Camera.Value + 3, (dt) => {
 		elapsed += dt;
+		attackClock.time += dt * attackClock.speed;
 		if (avatar !== undefined) {
 			const now = os.clock();
 			// Give the existing gait controller a steady foot speed without moving the avatar off the turntable.
 			avatar.lastFoot = running ? CENTER.sub(FACING.mul(7 * (now - avatar.lastClock))) : CENTER;
 			drawAvatar(avatar, CENTER, FACING.X, FACING.Z, "normal", now);
-			if (trailUntil > 0 && now >= trailUntil) {
+			if (trailUntil > 0 && attackClock.time >= trailUntil) {
 				trailUntil = 0;
 				setMatchTrails(gearTrails, false);
 			}
@@ -632,6 +643,16 @@ export function createPreviewStage(): PreviewStage {
 		setGear(id) {
 			const wanted = id !== undefined ? gearById(id) : undefined;
 			applyGearPieces(wanted !== undefined ? allPieces(wanted.id) : undefined, wanted?.weapon);
+		},
+		setAttackWeapon(kind) {
+			applyGearPieces(gearPieces, kind);
+		},
+		setAttackSpeed(speed) {
+			const rate = speed === 0.25 || speed === 0.5 ? speed : 1;
+			if (destroyed || rate === attackClock.speed) return;
+			// Roblox fades trail segments in wall time even when the pose is in slow motion.
+			for (const trail of attackTrails) trail.Lifetime *= attackClock.speed / rate;
+			attackClock.speed = rate;
 		},
 		setWeapon(id) {
 			if (destroyed || id === weaponOverride) return;

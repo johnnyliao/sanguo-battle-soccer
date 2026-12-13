@@ -63,7 +63,7 @@ export interface LordPunch {
 /** Same strike, trail window and effects in the match and in the preview. */
 export function createLordPunch(v: AvatarView, swing: GearSwing | undefined): LordPunch {
 	const kind = v.lordWeapon ?? "sword";
-	const effects = createLordAttackFx(v.model, kind);
+	const effects = createLordAttackFx(v.model, kind, v.previewAttackClock);
 	const thrustLength = LORD_PUNCH_TICKS.spear / TICK_RATE;
 	const thrustAge = () => v.curKey === "lordPunch" ? lordPunchAge(v, os.clock()) : thrustLength;
 	return {

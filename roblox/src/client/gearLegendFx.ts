@@ -260,7 +260,7 @@ export interface LegendSlash {
 	/** A hit interrupts the strike before its normal fade. */
 	cancel(): void;
 	/** Every frame, after the pose. */
-	step(dt: number): void;
+	step(dt: number, speed?: number): void;
 	/** Seconds since the strike began (huge when idle). */
 	age(): number;
 	destroy(): void;
@@ -489,14 +489,14 @@ export function createLegendSlash(avatar: Model, weapon: BasePart, grip: Vector3
 			paint();
 			sparks.Clear();
 		},
-		step(dt) {
+		step(dt, speed = 1) {
 			if (age === math.huge) return;
 			age += dt;
 			if (cutting) {
 				sample();
 				fit();
 			}
-			sparks.TimeScale = dt > 0 ? 1 : 0;
+			sparks.TimeScale = dt > 0 ? speed : 0;
 			paint();
 			if (age >= SLASH_END) age = math.huge;
 		},

@@ -9,6 +9,7 @@ import {
 } from "shared/game/sim/constants";
 import { TICK_RATE, type LordWeapon } from "shared/net";
 import { getTimeScale } from "./fx";
+import type { PreviewAttackClock } from "./avatars";
 
 const RunService = game.GetService("RunService");
 const firstCut = (LORD_SWORD_ACTIVE_FROM + LORD_SWORD_ACTIVE_TO) / 2;
@@ -31,7 +32,7 @@ for (let i = 0; i <= 8; i++) {
 	]));
 }
 
-export function createLordAttackFx(model: Model, kind: LordWeapon) {
+export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: PreviewAttackClock) {
 	const root = model.FindFirstChild("HumanoidRootPart");
 	const strokes: { from: Attachment; to: Attachment; beam: Beam }[] = [];
 	let conn: RBXScriptConnection | undefined;
@@ -75,8 +76,9 @@ export function createLordAttackFx(model: Model, kind: LordWeapon) {
 
 		const finish = sword ? secondCut + 5 : spear ? LORD_SPEAR_ACTIVE_TO + 2 : LORD_FAN_SPAWN_TICK + 9;
 		let elapsed = 0;
+		const startTime = clock?.time ?? 0;
 		conn = RunService.RenderStepped.Connect((dt) => {
-			elapsed += dt * TICK_RATE * getTimeScale();
+			elapsed = clock !== undefined ? (clock.time - startTime) * TICK_RATE : elapsed + dt * TICK_RATE * getTimeScale();
 			if (elapsed >= finish || root.Parent === undefined) {
 				cancel();
 				return;
