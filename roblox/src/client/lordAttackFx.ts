@@ -74,7 +74,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 			strokes.push({ from, to, beam });
 		}
 
-		const finish = sword ? secondCut + 5 : spear ? LORD_SPEAR_ACTIVE_TO + 2 : LORD_FAN_SPAWN_TICK + 9;
+		const finish = sword ? secondCut + 5 : spear ? 11 : LORD_FAN_SPAWN_TICK + 5;
 		let elapsed = 0;
 		const startTime = clock?.time ?? 0;
 		conn = RunService.RenderStepped.Connect((dt) => {
@@ -85,7 +85,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 			}
 			for (let i = 0; i < strokes.size(); i++) {
 				const { from, to, beam } = strokes[i];
-				const start = sword ? (i === 0 ? firstCut : secondCut) : spear ? LORD_SPEAR_ACTIVE_FROM : LORD_FAN_SPAWN_TICK;
+				const start = sword ? (i === 0 ? firstCut : secondCut) : spear ? 9 : LORD_FAN_SPAWN_TICK;
 				const t = (elapsed - start) / (sword ? 5 : finish - start);
 				if (t < 0 || t >= 1) {
 					beam.Enabled = false;
@@ -95,21 +95,28 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 				const side = i - 1;
 				let width: number;
 				if (spear) {
-					// Three converging streaks, with a shorter pair flanking the leading one.
-					const x = 0.6 + side * 0.55;
-					const y = side === 0 ? 0.75 : -0.15;
-					const z = -1.2 - 1.8 * travel;
+					// Three converging streaks, with a shorter pair flanking the leading one. Gale-style thrust: the drive
+					// goes through the hit window (ticks 5..10) with an accelerating push, then holds and draws back.
+					// Straight speed lines along the low, level shaft: belt to lower chest height, parallel to the spear axis.
+					const x = 0.5 + side * 0.35;
+					const y = side === 0 ? 0.05 : -0.12;
+					const drive = math.clamp((elapsed - LORD_SPEAR_ACTIVE_FROM) / (LORD_SPEAR_ACTIVE_TO - LORD_SPEAR_ACTIVE_FROM), 0, 1);
+					const retract = math.clamp((elapsed - LORD_SPEAR_ACTIVE_TO) / 2, 0, 1);
+					const z = -0.9 - 1.2 * drive * drive + 0.4 * retract;
 					from.Position = new Vector3(x, y, z).mul(k);
-					to.Position = new Vector3(0.6 + side * 0.16, 0.3, z - (side === 0 ? 2.7 : 2)).mul(k);
+					to.Position = new Vector3(x - 0.15, y + 0.12, z - (side === 0 ? 1.6 : 1.2)).mul(k);
 					width = side === 0 ? 0.18 : 0.11;
 				} else {
 					// Local -Z is forward. The blade reverses across the body, the fan spreads in nested bows.
 					const dir = sword && i === 0 ? -1 : 1;
 					const span = sword ? 2.35 : (1.1 + 1.15 * travel) * (1 + side * 0.2);
+					// The gale fan's sweep runs from the right shoulder across to the left: the fan's bows slide from +X to -X.
+					const shift = sword ? 0 : span * 0.7 * (1 - 2 * t);
 					const z = sword ? -0.85 - travel * 0.4 : -1.05 - 2 * travel - side * 0.48;
 					const drop = sword ? 0.92 : 0.14;
-					from.Position = new Vector3(-dir * span, 0.32 + drop, z).mul(k);
-					to.Position = new Vector3(dir * span, 0.32 - drop, z).mul(k);
+					const lineY = sword ? 0.32 : 0.55 - 0.4 * t;
+					from.Position = new Vector3(shift - dir * span, lineY + drop, z).mul(k);
+					to.Position = new Vector3(shift + dir * span, lineY - drop, z).mul(k);
 					from.Axis = new Vector3(dir * 0.45, -0.18, -1).Unit;
 					to.Axis = new Vector3(dir * 0.45, -0.18, 1).Unit;
 					beam.CurveSize0 = span * k * (sword ? 1.46 : 0.64);

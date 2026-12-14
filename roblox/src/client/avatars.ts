@@ -485,10 +485,11 @@ function lordPunchPhase(kind: LordWeapon, frame: number): number {
 	return 0.45 * ease(0, 4) + 0.32 * ease(4, 9) + 0.22 * ease(9, LORD_PUNCH_TICKS.fan);
 }
 
-export function playLordPunch(v: AvatarView, kind: LordWeapon): void {
+/** bodyDriven: the lord's body pose layer (lordBodyPose) animates this strike, so the attack clip is not played at all. */
+export function playLordPunch(v: AvatarView, kind: LordWeapon, bodyDriven = false): void {
 	v.seenAttack = v.attackSeq;
 	v.hitStopUntil = 0;
-	startCur(v, "lordPunch", animsFor(v.charId, kind)?.attack, false, LORD_PUNCH_TICKS[kind] / TICK_RATE, 0, v.previewAttackClock?.time ?? os.clock());
+	startCur(v, "lordPunch", bodyDriven ? undefined : animsFor(v.charId, kind)?.attack, false, LORD_PUNCH_TICKS[kind] / TICK_RATE, 0, v.previewAttackClock?.time ?? os.clock());
 	v.curTrack?.AdjustSpeed(0);
 }
 

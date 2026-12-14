@@ -53,6 +53,8 @@ interface Ctl {
 	lordThrust: (() => number) | undefined;
 	/** Forced forward-level pose (spear lunge in the special). */
 	hold: boolean;
+	/** A lord's body pose layer places the weapon itself (driveWeapon); step() leaves the pieces alone. */
+	driven: boolean;
 	/** Alternate rest pose (hand held high: weapon points forward-down, away from the face). */
 	alt: boolean;
 }
@@ -184,6 +186,7 @@ function step(model: Model, c: Ctl, dt: number): void {
 		t = attackPhase(c);
 		if (c.elapsed >= attackEnd(c) + (c.lordThrust !== undefined ? 0 : 0.2)) c.attacking = false;
 	}
+	if (c.driven) return;
 	const look = c.root.CFrame.LookVector;
 	const flat = new Vector3(look.X, 0, look.Z);
 	const F = flat.Magnitude > 0.01 ? flat.Unit : new Vector3(1, 0, 0);
@@ -218,7 +221,7 @@ export function initWeaponPose(model: Model, charId: string, root: BasePart): vo
 	if (cls === undefined) return;
 	const weapon = model.FindFirstChild("Weapon");
 	if (weapon === undefined) return;
-	const c: Ctl = { cls, root, pieces: [], hands: new Map<Piece, Attachment>(), conn: undefined, len: 1, recover: 0, pauseUntil: 0, elapsed: 0, attacking: false, lordThrust: undefined, hold: false, alt: charId === "sunce" };
+	const c: Ctl = { cls, root, pieces: [], hands: new Map<Piece, Attachment>(), conn: undefined, len: 1, recover: 0, pauseUntil: 0, elapsed: 0, attacking: false, lordThrust: undefined, hold: false, driven: false, alt: charId === "sunce" };
 	const k = WSCALE[charId];
 	if (k !== undefined) {
 		const all: Instance[] = [weapon];
@@ -319,4 +322,26 @@ export function cancelWeaponAttack(model: Model): void {
 export function resetWeaponPose(model: Model): void {
 	holdWeaponForward(model, false);
 	cancelWeaponAttack(model);
+}
+
+/**
+ * Lord strikes only: the caller places the weapon (grip point and shaft direction d, side normal n in world space) and weaponPose stops pushing it
+ * until releaseWeapon. Other characters never call this, so their weapon handling is unchanged.
+ */
+export function driveWeapon(model: Model, grip: Vector3, d: Vector3, n: Vector3): void {
+	const c = ctls.get(model);
+	if (c === undefined) return;
+	c.driven = true;
+	let side = n.sub(d.mul(n.Dot(d)));
+	if (side.Magnitude < 0.05) side = Vector3.yAxis.sub(d.mul(d.Y));
+	const rot = CFrame.fromMatrix(Vector3.zero, d, side.Unit);
+	for (const p of c.pieces) {
+		const r = rot.mul(p.inverseBasis);
+		p.part.CFrame = new CFrame(grip.sub(r.VectorToWorldSpace(p.gripLocal))).mul(r);
+	}
+}
+
+export function releaseWeapon(model: Model): void {
+	const c = ctls.get(model);
+	if (c !== undefined) c.driven = false;
 }

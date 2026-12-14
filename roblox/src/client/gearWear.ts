@@ -346,17 +346,22 @@ function capeBaseZ(t: number, xn: number): number {
 	const edge = math.max(0, (math.abs(xn) - 0.75) / 0.25);
 	return 0.86 + 0.2 * t ** 1.4 - 0.3 * (1 - t) * (1 - t) * edge * edge;
 }
-function capePoint(c: number, r: number): Vector3 {
+/** hem > 0 (template attribute CapeHem, studs): scalloped hem in four lobes that flares slightly out from the legs. */
+function capePointAt(c: number, r: number, hem = 0): Vector3 {
 	const t = r / CAPE_ROWS;
 	const xn = (c / CAPE_COLS) * 2 - 1;
-	const z = capeBaseZ(t, xn) + 0.15 * t * math.cos(3 * math.pi * (xn + 1));
-	return new Vector3(xn * capeHalfWidth(t), CAPE_TOP - t * CAPE_H, z);
+	const z = capeBaseZ(t, xn) + 0.15 * t * math.cos(3 * math.pi * (xn + 1)) + hem * 0.9 * t ** 6;
+	const notch = hem * (1 - math.abs(math.sin((math.pi * c) / 4))) * t ** 12;
+	return new Vector3(xn * capeHalfWidth(t), CAPE_TOP - t * CAPE_H + notch, z);
 }
 
 /** Builds the cape and welds it to the UpperTorso. Returns false (nothing attached) when the engine refuses. */
 function buildGearCape(avatar: Model, gear: Folder, template: MeshPart): boolean {
 	const torso = avatar.FindFirstChild("UpperTorso");
 	if (torso === undefined || !torso.IsA("BasePart")) return false;
+	const hemAttr = template.GetAttribute("CapeHem");
+	const hem = typeIs(hemAttr, "number") ? hemAttr : 0;
+	const capePoint = (c: number, r: number) => capePointAt(c, r, hem);
 	const [ok, result] = pcall(() => {
 		const em = AssetService.CreateEditableMesh();
 		const stride = CAPE_COLS + 1;
@@ -576,7 +581,7 @@ const CAPE_COLUMN: { p: Vector3; lo: number; weight: number }[] = [];
 for (let r = 0; r <= CAPE_ROWS; r++) {
 	const f = (r / CAPE_ROWS) * (CAPE_BONES - 1);
 	const lo = math.min(math.floor(f), CAPE_BONES - 2);
-	CAPE_COLUMN.push({ p: capePoint(CAPE_COLS / 2, r), lo, weight: f - lo });
+	CAPE_COLUMN.push({ p: capePointAt(CAPE_COLS / 2, r), lo, weight: f - lo });
 }
 
 /** Deepest leg penetration. Bend trials can stop at the first corner that rules out the bend. */
