@@ -8,21 +8,53 @@ const TweenService = game.GetService("TweenService");
 const RunService = game.GetService("RunService");
 const ContentProvider = game.GetService("ContentProvider");
 
-/** Drawn by tools/make-legend-fx-textures.mjs. */
-const SEAL_BED = "rbxassetid://105498192240214";
-const SEAL_RING = "rbxassetid://127309976259221";
-const SEAL_GUA = "rbxassetid://132950842299012";
-const SEAL_SHELL = "rbxassetid://85329577186990";
-const SLASH_BODY = ["rbxassetid://125916005129304", "rbxassetid://124730716312848", "rbxassetid://123526256272914", "rbxassetid://134985592899637"];
-const SLASH_EDGE = "rbxassetid://94338328387851";
-const SLASH_GLOW = "rbxassetid://120773851124115";
-const SPARK_NEEDLE = "rbxassetid://101164363679115";
-const GLINT = "rbxassetid://99196996665745";
+/** The look of one set's fx: textures drawn by tools/make-legend-fx-textures.mjs (--wolf for the Grey Wolf), gem and mote colours. */
+interface Theme {
+	bed: string;
+	ring: string;
+	gua: string;
+	shell: string;
+	body: string[];
+	edge: string;
+	glow: string;
+	needle: string;
+	glint: string;
+	gem: Color3;
+	mote: Color3;
+}
+/** Black Tortoise: ruby, gold, carapace seal, crimson silk slash. */
+const TORTOISE: Theme = {
+	bed: "rbxassetid://105498192240214",
+	ring: "rbxassetid://127309976259221",
+	gua: "rbxassetid://132950842299012",
+	shell: "rbxassetid://85329577186990",
+	body: ["rbxassetid://125916005129304", "rbxassetid://124730716312848", "rbxassetid://123526256272914", "rbxassetid://134985592899637"],
+	edge: "rbxassetid://94338328387851",
+	glow: "rbxassetid://120773851124115",
+	needle: "rbxassetid://101164363679115",
+	glint: "rbxassetid://99196996665745",
+	gem: Color3.fromRGB(255, 30, 50),
+	mote: Color3.fromRGB(255, 222, 140),
+};
+/** Grey Wolf: ice-blue gems, silver motes, crescent and claw seal, ice slash with crimson threads. */
+const WOLF: Theme = {
+	bed: "rbxassetid://107673598447641",
+	ring: "rbxassetid://82548417253516",
+	gua: "rbxassetid://71446114946660",
+	shell: "rbxassetid://135664584987170",
+	body: ["rbxassetid://126755124035312", "rbxassetid://121382138462816", "rbxassetid://98574156788363", "rbxassetid://120189063958521"],
+	edge: "rbxassetid://135929225553475",
+	glow: "rbxassetid://97673712174854",
+	needle: "rbxassetid://139572338899804",
+	glint: "rbxassetid://101828124572011",
+	gem: Color3.fromRGB(110, 196, 255),
+	mote: Color3.fromRGB(205, 228, 255),
+};
+/** The theme of an ornate design ("wolf_red") or a gear weapon part ("wolf_4_weapon"); the tortoise one otherwise. */
+const themeOf = (key: unknown): Theme => (typeIs(key, "string") && string.sub(key, 1, 5) === "wolf_" ? WOLF : TORTOISE);
 /** Seal diameter (studs at avatar scale 1). */
 const SEAL_SIZE = 5.6;
 const SPARK = "rbxasset://textures/particles/sparkles_main.dds";
-const RUBY = Color3.fromRGB(255, 30, 50);
-const GOLD = Color3.fromRGB(255, 222, 140);
 
 const seq = (...p: [number, number][]) => new NumberSequence(p.map(([t, v]) => new NumberSequenceKeypoint(t, v)));
 const loop = (secs: number, style: Enum.EasingStyle, back: boolean) => new TweenInfo(secs, style, Enum.EasingDirection.InOut, -1, back);
@@ -36,10 +68,10 @@ function attachment(part: BasePart, world: Vector3): Attachment {
 }
 
 /** Slow breathing ruby light and glow on a gem. */
-function gemPulse(part: BasePart, world: Vector3, k: number): void {
+function gemPulse(part: BasePart, world: Vector3, k: number, colour: Color3): void {
 	const at = attachment(part, world);
 	const light = new Instance("PointLight");
-	light.Color = RUBY;
+	light.Color = colour;
 	light.Range = 2.2 * k;
 	light.Brightness = 0.3;
 	light.Shadows = false;
@@ -47,7 +79,7 @@ function gemPulse(part: BasePart, world: Vector3, k: number): void {
 	TweenService.Create(light, loop(1.8, Enum.EasingStyle.Sine, true), { Brightness: 1.6 }).Play();
 	const glow = new Instance("ParticleEmitter");
 	glow.Texture = SPARK;
-	glow.Color = new ColorSequence(RUBY);
+	glow.Color = new ColorSequence(colour);
 	glow.Rate = 0.55;
 	glow.Lifetime = new NumberRange(3, 3);
 	glow.Speed = new NumberRange(0, 0);
@@ -58,11 +90,11 @@ function gemPulse(part: BasePart, world: Vector3, k: number): void {
 	glow.Parent = at;
 }
 
-function goldMotes(part: BasePart, rate: number, k: number): void {
+function goldMotes(part: BasePart, rate: number, k: number, colour: Color3): void {
 	const e = new Instance("ParticleEmitter");
 	e.Name = "GearFx";
 	e.Texture = SPARK;
-	e.Color = new ColorSequence(GOLD);
+	e.Color = new ColorSequence(colour);
 	e.Rate = rate;
 	e.Lifetime = new NumberRange(1, 1.8);
 	e.Size = seq([0, 0], [0.5, 0.11 * k], [1, 0]);
@@ -80,7 +112,7 @@ function goldMotes(part: BasePart, rate: number, k: number): void {
  * Seal on the grass under the wearer: cloud border and trigrams turn slowly against each other round a still carapace, breathing.
  * It lies flat on the ground whatever the body does, dims on the run and goes out while he is knocked down or high in the air.
  */
-function footSeal(avatar: Model, gear: Folder, k: number): void {
+function footSeal(avatar: Model, gear: Folder, k: number, theme: Theme): void {
 	const root = avatar.FindFirstChild("HumanoidRootPart");
 	const torso = avatar.FindFirstChild("UpperTorso");
 	const hip = avatar.FindFirstChildOfClass("Humanoid")?.HipHeight ?? 0;
@@ -111,14 +143,14 @@ function footSeal(avatar: Model, gear: Folder, k: number): void {
 		i.Parent = gui;
 		return i;
 	};
-	const bed = layer(SEAL_BED);
-	const ring = layer(SEAL_RING);
-	const gua = layer(SEAL_GUA);
-	const shell = layer(SEAL_SHELL);
+	const bed = layer(theme.bed);
+	const ring = layer(theme.ring);
+	const gua = layer(theme.gua);
+	const shell = layer(theme.shell);
 	gui.Parent = p;
 	// Gold flecks off the rim.
 	const e = new Instance("ParticleEmitter");
-	e.Texture = SPARK_NEEDLE;
+	e.Texture = theme.needle;
 	e.Rate = 3.5;
 	e.Lifetime = new NumberRange(1.2, 2);
 	e.Speed = new NumberRange(0.02, 0.05);
@@ -209,24 +241,26 @@ export function outlineMarker(disc: Part, gear: Folder): void {
 
 /** k = avatar scale. Call once the armour's meshes are on. */
 export function addLegendArmourFx(avatar: Model, gear: Folder, k: number): void {
+	const theme = themeOf(gear.GetAttribute("OrnateDesign"));
 	const torso = avatar.FindFirstChild("UpperTorso");
 	const cuirass = gear.FindFirstChild("GearMesh_cuirass");
-	if (torso?.IsA("BasePart") && cuirass?.IsA("BasePart")) gemPulse(cuirass, torso.CFrame.mul(chestGemAt(torso)), k);
+	if (torso?.IsA("BasePart") && cuirass?.IsA("BasePart")) gemPulse(cuirass, torso.CFrame.mul(chestGemAt(torso)), k, theme.gem);
 	for (const name of ["belt", "tasset_Left", "tasset_Right", "pauldron_Left", "pauldron_Right"]) {
 		const part = gear.FindFirstChild(`GearMesh_${name}`);
-		if (part?.IsA("BasePart")) goldMotes(part, 1.2, k);
+		if (part?.IsA("BasePart")) goldMotes(part, 1.2, k, theme.mote);
 	}
-	footSeal(avatar, gear, k);
+	footSeal(avatar, gear, k, theme);
 }
 
 export function addLegendWeaponFx(weapon: BasePart, k: number): void {
-	gemPulse(weapon, weapon.CFrame.mul(guardGemAt(weapon)), k * 0.8);
-	goldMotes(weapon, 3, k);
+	const theme = themeOf(weapon.Name);
+	gemPulse(weapon, weapon.CFrame.mul(guardGemAt(weapon)), k * 0.8, theme.gem);
+	goldMotes(weapon, 3, k, theme.mote);
 	// Glint of a hit, fired by legendHit.
 	const at = attachment(weapon, weapon.Position);
 	at.Name = "LegendGlint";
 	const e = new Instance("ParticleEmitter");
-	e.Texture = GLINT;
+	e.Texture = theme.glint;
 	e.Enabled = false;
 	e.Lifetime = new NumberRange(0.22, 0.22);
 	e.Speed = new NumberRange(0, 0);
@@ -284,6 +318,7 @@ function slerp(a: Vector3, b: Vector3, t: number): Vector3 {
  * segments (round at any frame rate, unlike a Trail): crimson afterglow, silk body in four stages of erosion, white-gold edge.
  */
 export function createLegendSlash(avatar: Model, weapon: BasePart, grip: Vector3): LegendSlash | undefined {
+	const theme = themeOf(weapon.Name);
 	const root = avatar.FindFirstChild("HumanoidRootPart");
 	if (root === undefined || !root.IsA("BasePart")) return undefined;
 	const torso = avatar.FindFirstChild("UpperTorso");
@@ -323,9 +358,9 @@ export function createLegendSlash(avatar: Model, weapon: BasePart, grip: Vector3
 		b.Parent = folder;
 		return b;
 	};
-	const glow = beam(SLASH_GLOW, 0, 0.1, 1);
-	const body = SLASH_BODY.map((id, i) => beam(id, 0.02 + i * 0.01, 0.1, 1.6));
-	const edge = beam(SLASH_EDGE, 0.08, 0.75, 1.6);
+	const glow = beam(theme.glow, 0, 0.1, 1);
+	const body = theme.body.map((id, i) => beam(id, 0.02 + i * 0.01, 0.1, 1.6));
+	const edge = beam(theme.edge, 0.08, 0.75, 1.6);
 	folder.Parent = avatar.FindFirstChild("Weapon") ?? avatar;
 	task.spawn(() => ContentProvider.PreloadAsync([glow, ...body, edge]));
 
@@ -333,7 +368,7 @@ export function createLegendSlash(avatar: Model, weapon: BasePart, grip: Vector3
 	sparkAt.Name = "LegendSlash";
 	sparkAt.Parent = root;
 	const sparks = new Instance("ParticleEmitter");
-	sparks.Texture = SPARK_NEEDLE;
+	sparks.Texture = theme.needle;
 	sparks.Enabled = false;
 	sparks.EmissionDirection = Enum.NormalId.Front;
 	sparks.SpreadAngle = new Vector2(14, 14);

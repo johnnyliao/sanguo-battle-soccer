@@ -6,6 +6,8 @@
 import { deflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync } from 'node:fs';
 const out = process.argv[2], PREVIEW = process.argv.includes('--preview');
+// --wolf: the Grey Wolf set: ice-silver lines with crimson accents, a crescent and claw marks in place of the carapace, ice-blue slash.
+const WOLF = process.argv.includes('--wolf');
 mkdirSync(out, { recursive: true });
 const { PI, sin, cos, hypot, min, max, floor, abs, exp, pow, sqrt, atan2 } = Math, TAU = 2 * PI;
 const cl = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
@@ -24,7 +26,7 @@ const over = (dst, src) => { for (let i = 0; i < src.length; i += 4) { const a =
 const green = (W, H) => { const b = new Float32Array(W * H * 4); for (let i = 0; i < b.length; i += 4) { b[i] = 24; b[i + 1] = 62; b[i + 2] = 30; b[i + 3] = 255; } return b; };
 
 // ================= foot seal =================
-const N = 1024, SS = 4, M = N * SS, C = N / 2, GOLD = [255, 206, 92], PALE = [255, 240, 200], RED = [226, 28, 40];
+const N = 1024, SS = 4, M = N * SS, C = N / 2, GOLD = WOLF ? [176, 214, 255] : [255, 206, 92], PALE = WOLF ? [236, 246, 255] : [255, 240, 200], RED = WOLF ? [214, 22, 44] : [226, 28, 40];
 let ink, red; // 4 x coverage of gold and crimson strokes
 const reset = () => { ink = new Uint8Array(M * M); red = new Uint8Array(M * M); };
 function disc(buf, x, y, r, a) { // centre and radius in final pixels
@@ -103,6 +105,21 @@ const B = finish('seal_gua', () => 1);
 
 // ---- layer 3: carapace oval (head up), tapered seams, hair-thin growth rings, faint sea waves around it
 reset();
+if (WOLF) {
+  // crescent moon in the middle, three sets of claw marks round it, swept wind lines between them
+  const cres = (t) => { const a = PI * 0.15 + t * PI * 1.2, w = 46 * sin(PI * t); return pol(160 - w / 2, a); };
+  stroke(cres, (t) => 2 + 46 * pow(sin(PI * t), 1.05), 1);
+  stroke((t) => { const a = PI * 0.1 + t * PI * 1.3; return pol(176, a); }, (t) => 0.6 + 1.6 * sin(PI * t), 0.6);
+  for (let i = 0; i < 3; i++) {
+    const a = PI / 2 + i * TAU / 3 + PI / 3;
+    for (let k = -1; k <= 1; k++) {
+      const c0 = pol(255, a + k * 0.16), dir = a + PI / 2 + 0.5;
+      stroke((t) => { const l = (t - 0.5) * (90 - 18 * abs(k)); return [c0[0] + l * cos(dir) + 10 * (t - 0.5) ** 2 * cos(a), c0[1] + l * sin(dir) + 10 * (t - 0.5) ** 2 * sin(a)]; }, (t) => max(0.7, 9 * pow(sin(PI * t), 0.6) * (1 - 0.4 * t)), 1, k === 0 ? red : ink);
+    }
+    for (let j = 0; j < 3; j++) { const a0 = a + PI / 3 - 0.32, r = 228 + j * 22; arc(r, a0, a0 + 0.62, (t) => max(0.7, (3.2 - j * 0.7) * sin(PI * t)), 0.8 - j * 0.15); }
+  }
+  ring(312, 1.4, 0.5); ring(196, 1.2, 0.45);
+} else {
 const RX = 206, RY = 268, oval = (k, t) => [RX * k * cos(t), RY * k * sin(t) * (1 + 0.035 * sin(t))];
 const inOval = (x, y, k) => (x / (RX * k)) ** 2 + (y / (RY * k)) ** 2 < 1;
 for (let j = -23; j <= 23; j++) for (let i = -8; i <= 8; i++) { // seigaiha, only between oval and ring
@@ -136,9 +153,10 @@ for (const poly of scutes) { // growth rings: the scute's own outline, rounded a
   [[0.8, 1.1, 0.5], [0.65, 0.9, 0.36], [0.5, 0.9, 0.28], [0.2, 1.6, 0.7]].forEach(([k, w, a]) => { for (let i = 0; i < q.length; i++) { const v = q[i], u = q[(i + 1) % q.length]; stroke((t) => [cx + (v[0] + (u[0] - v[0]) * t - cx) * k, cy + (v[1] + (u[1] - v[1]) * t - cy) * k], w, a); } });
 }
 for (const [y, k] of [[0, 1], [-0.45, 0.7], [0.45, 0.7]]) { const [x0, y0] = P(0, y); for (let i = -40; i <= 40; i++) { const t = i / 40; stroke((s) => [x0 + (s * 2 - 1) * (1 - abs(t)) * 10 * k, y0 + t * 19 * k], 0.8, 1, red); } }
+}
 const D = finish('seal_shell', (r) => 0.55 + 0.45 * sm(0.0, 0.5, r));
 // ---- layer 0: soft dark-crimson bed
-const bed = new Float32Array(N * N * 4); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const r = hypot(x + 0.5 - C, y + 0.5 - C) / C; bed.set([92, 2, 14, 255 * (0.36 + 0.14 * sm(0.2, 0.8, r)) * (1 - sm(0.86, 1, r))], (y * N + x) * 4); }
+const bed = new Float32Array(N * N * 4); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const r = hypot(x + 0.5 - C, y + 0.5 - C) / C; bed.set([...(WOLF ? [14, 26, 52] : [92, 2, 14]), 255 * (0.36 + 0.14 * sm(0.2, 0.8, r)) * (1 - sm(0.86, 1, r))], (y * N + x) * 4); }
 png('seal_bed', N, N, bed);
 if (PREVIEW) { const g = green(N, N); over(g, bed); over(g, A); over(g, B); over(g, D); png('preview_seal', N, N, g); }
 
@@ -154,7 +172,8 @@ function fibre(u, w) {
   return cl((0.5 * a + 0.32 * b + 0.18 * c - 0.28) / 0.46);
 }
 const TOP = 0.12, thick = (u) => 0.82 * pow(sin(PI * pow(cl(u, 0.0001, 0.9999), 1.5)), 0.85);
-const RAMP = [[0, [255, 242, 210]], [0.045, [255, 226, 168]], [0.1, [186, 52, 54]], [0.2, [160, 10, 28]], [0.6, [112, 2, 20]], [1, [70, 0, 14]]];
+const RAMP = WOLF ? [[0, [252, 254, 255]], [0.06, [226, 244, 255]], [0.14, [176, 222, 255]], [0.3, [124, 190, 252]], [0.6, [90, 152, 240]], [1, [64, 116, 218]]] : [[0, [255, 242, 210]], [0.045, [255, 226, 168]], [0.1, [186, 52, 54]], [0.2, [160, 10, 28]], [0.6, [112, 2, 20]], [1, [70, 0, 14]]];
+const THREAD = WOLF ? [236, 40, 60] : [255, 222, 150], WARM = WOLF ? [206, 232, 255] : [255, 216, 146], HOT = WOLF ? [246, 251, 255] : [255, 250, 232];
 const ramp = (x) => { for (let i = 1; i < RAMP.length; i++) if (x <= RAMP[i][0]) return mix(RAMP[i - 1][1], RAMP[i][1], (x - RAMP[i - 1][0]) / (RAMP[i][0] - RAMP[i - 1][0])); return RAMP[5][1]; };
 function body(u, v, e) {
   const th = thick(u), w = (v - TOP) / th, f = fibre(u, w); if (w < -0.2 || w > 1.15) return [0, ramp(cl(w))];
@@ -166,7 +185,7 @@ function body(u, v, e) {
   // a few hair-thin pale-gold threads in the crimson
   let th2 = 0; for (const [c, s] of [[0.1, 0.85], [0.18, 0.6], [0.28, 0.75], [0.4, 0.4], [0.55, 0.28]]) th2 = max(th2, s * exp(-(((w - c - 0.03 * sin(u * 7 + c * 40)) / 0.009) ** 2)));
   th2 *= sm(0.1, 0.4, u) * (1 - sm(0.8, 1, u)) * (1 - sm(0.55, 0.95, e)) * sm(0.1 + 0.4 * e, 0.4 + 0.4 * e, vn(u * 6, w * 9 + 5));
-  return [cl(a + th2 * 0.9), mix(ramp(cl(w + 0.05 * (0.55 - f))), [255, 222, 150], th2 / (th2 + a + 1e-3))];
+  return [cl(a + th2 * 0.9), mix(ramp(cl(w + 0.05 * (0.55 - f))), THREAD, th2 / (th2 + a + 1e-3))];
 }
 function tex(name, f, w = W, h = H, s = 3) {
   const px = new Float32Array(w * h * 4);
@@ -185,15 +204,15 @@ const frames = [0.32, 0.46, 0.6, 0.74].map((e, i) => tex(`slash_${i}`, (u, v) =>
 const edge = tex('slash_edge', (u, v) => {
   const p = sin(PI * pow(cl(u, 0.0001, 0.9999), 2.1)), hw = 0.004 + 0.018 * p, d = v - TOP, m = sm(0.02, 0.5, u) * (1 - sm(0.96, 1, u));
   const core = 1 - sm(hw * 0.5, hw, abs(d)), g = exp(-abs(d) / (0.012 + 0.03 * p)) * 0.5;
-  return [cl(core + g) * m, mix([255, 216, 146], [255, 250, 232], core)];
+  return [cl(core + g) * m, mix(WARM, HOT, core)];
 });
-const glow = tex('slash_glow', (u, v) => { const th = thick(u) * 1.0 + 0.02, w = (v - 0.2) / th; const a = exp(-((w - 0.3) ** 2) * 6) * sin(PI * cl(u)) * sm(0, 0.12, v) * (1 - sm(0.75, 1, v)); return [0.55 * a, [170, 10, 24]]; }, 512, 128, 2);
-const spark = tex('spark', (u, v) => { const x = abs(u - 0.5) * 2, y = abs(v - 0.5) * 2, r = hypot(x * 4, y); const c = exp(-x * 26 * (1 + 2 * y)) * pow(cl(1 - y), 1.2) + 0.25 * exp(-r * r * 5); return [cl(c) * (1 - sm(0.85, 1, max(x, y))), mix([255, 205, 110], [255, 248, 226], cl(c))]; }, 128, 128);
+const glow = tex('slash_glow', (u, v) => { const th = thick(u) * 1.0 + 0.02, w = (v - 0.2) / th; const a = exp(-((w - 0.3) ** 2) * 6) * sin(PI * cl(u)) * sm(0, 0.12, v) * (1 - sm(0.75, 1, v)); return [0.55 * a, WOLF ? [120, 186, 255] : [170, 10, 24]]; }, 512, 128, 2);
+const spark = tex('spark', (u, v) => { const x = abs(u - 0.5) * 2, y = abs(v - 0.5) * 2, r = hypot(x * 4, y); const c = exp(-x * 26 * (1 + 2 * y)) * pow(cl(1 - y), 1.2) + 0.25 * exp(-r * r * 5); return [cl(c) * (1 - sm(0.85, 1, max(x, y))), mix(WOLF ? [170, 214, 255] : [255, 205, 110], HOT, cl(c))]; }, 128, 128);
 const glint = tex('glint', (u, v) => {
   const x = (u - 0.5) * 2, y = (v - 0.5) * 2, r = hypot(x, y), ray = (p, q, l) => exp(-abs(q) * 70 * (1 + abs(p) * 1.5)) * pow(cl(1 - abs(p) / l), 1.4);
   const px = (x * 0.94 + y * 0.34), py = (y * 0.94 - x * 0.34) - 0.16 * (px * px) + 0.0, t = cl(1 - abs(px) / 0.92); // thin blade-like arc through a four-point star
   const star = 0.75 * ray(x, y, 0.5) + ray(y, x, 0.62) + 0.8 * exp(-r * r * 260) + 0.1 * exp(-r * r * 14), hw = 0.03 * pow(t, 1.3) + 0.002, cres = t > 0 ? (1 - sm(hw * 0.6, hw, abs(py))) * pow(t, 0.5) + 0.25 * exp(-abs(py) * 24) * t : 0;
-  const a = cl(star + 0.8 * cres) * (1 - sm(0.9, 1, r)); return [a, mix([255, 200, 100], [255, 250, 234], cl(star + 0.6 * cres))];
+  const a = cl(star + 0.8 * cres) * (1 - sm(0.9, 1, r)); return [a, mix(WOLF ? [160, 206, 255] : [255, 200, 100], HOT, cl(star + 0.6 * cres))];
 }, 256, 256);
 if (PREVIEW) { // body frames with the edge and glow over green, stacked; then bent into an arc
   const g = green(W, H * 4); frames.forEach((f, i) => { const t = green(W, H); const gl = new Float32Array(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 4; k++) gl[(y * W + x) * 4 + k] = glow[((y >> 1) * 512 + (x >> 1)) * 4 + k]; over(t, gl); over(t, f); if (i < 2) over(t, edge); g.set(t, W * H * 4 * i); }); png('preview_slash', W, H * 4, g);

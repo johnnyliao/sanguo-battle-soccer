@@ -121,7 +121,8 @@ RunService.RenderStepped.Connect((dt) => {
 					const at = target.Position.add(new Vector3(0, view.Z, 0));
 					const look = root.CFrame.LookVector;
 					const flat = CFrame.lookAlong(Vector3.zero, new Vector3(look.X, 0, look.Z)).mul(CFrame.Angles(0, math.rad(view.X), 0)).LookVector;
-					cam.CFrame = CFrame.lookAt(at.add(flat.mul(view.Y)).add(new Vector3(0, view.Y * 0.12, 0)), at);
+					const lift = game.Workspace.GetAttribute("DebugLift"); // extra camera height in studs (to look down on a slash)
+						cam.CFrame = CFrame.lookAt(at.add(flat.mul(view.Y)).add(new Vector3(0, view.Y * 0.12 + (typeIs(lift, "number") ? lift : 0), 0)), at);
 					continue;
 				}
 				cam.CFrame = CFrame.lookAt(p.add(new Vector3(0, dist * 0.79, dist * 0.62)), p.add(new Vector3(0, 2, 0)));

@@ -27,7 +27,7 @@ const REF: Record<string, Vector3> = {
 	Weapon: V3(0.7861, 4.8972, 0.6322),
 };
 
-type Strip = "gold" | "dgold" | "hi" | "plain" | "steel" | "gem" | "fil" | "red" | "lam" | "black" | "inlay";
+type Strip = "gold" | "dgold" | "hi" | "plain" | "steel" | "gem" | "fil" | "red" | "lam" | "black" | "inlay" | "fur" | "etch";
 /** Pixel rows of each strip in the 1024 px atlas (inset against mip bleeding; lam stays exact because its rows tile). */
 const STRIPS: Record<Strip, [number, number]> = {
 	gold: [6, 56],
@@ -41,9 +41,15 @@ const STRIPS: Record<Strip, [number, number]> = {
 	plain: [932, 948],
 	gem: [956, 980],
 	black: [988, 1018],
+	fur: [988, 1018], // no fur in this layout
+	etch: [110, 156], // the plain steel strip in this layout
 };
+/** The Grey Wolf atlas (make-ornate-textures.mjs --palette wolf_red): a shorter engraved-steel strip and grey fur under it. */
+const WOLF_STRIPS: Record<Strip, [number, number]> = { ...STRIPS, red: [290, 542], fur: [548, 608], etch: [616, 668] };
+/** The layout of the design being built (set by protosOf before each build). */
+let layout = STRIPS;
 function uvIn(s: Strip, u: number, v: number): Vector2 {
-	const [a, b] = STRIPS[s];
+	const [a, b] = layout[s];
 	// The scroll tile is 128 px, eight to a repeat; callers count four.
 	return new Vector2(s === "fil" ? u * 0.5 : u, (a + (b - a) * math.clamp(v, 0, 1)) / 1024);
 }
@@ -686,7 +692,8 @@ function crests(m: Soup): void {
 	m.mirror(0, true);
 }
 
-function bracer(m: Soup): void {
+/** boss = what sits on the outside of the cuff (point, outward, towards the elbow); the default is the hexagonal boss. */
+function bracer(m: Soup, boss?: (at: Vector3, out: Vector3, up: Vector3) => void): void {
 	const E = V3(-0.16, 0.39, 0);
 	const W = V3(0.08, -0.6, -0.23);
 	const y = E.sub(W).Unit;
@@ -707,10 +714,11 @@ function bracer(m: Soup): void {
 		const top = v > 0.5 ? mid.add(y.mul(0.22)) : mid;
 		sheet(m, (u, w) => f(u, v).Lerp(top, (v > 0.5 ? 0.6 : 0.75) * w), 20, [{ to: 1, rows: 1, s: v > 0.5 ? "plain" : "black", ur: 1 }], 0.01);
 	}
-	lathe(m, facing(f(0.5, 0.6), x), [[0.2, -0.05], [0.2, 0.05], [0.17, 0.08], [0.14, 0.05], [0, 0.11, "black"]], 6);
+	if (boss !== undefined) boss(f(0.5, 0.6), x, y);
+	else lathe(m, facing(f(0.5, 0.6), x), [[0.2, -0.05], [0.2, 0.05], [0.17, 0.08], [0.14, 0.05], [0, 0.11, "black"]], 6);
 }
 
-function tasset(m: Soup): void {
+function tasset(m: Soup, rows = 3, cols = 5, high = 0.62, pitch = 0.46, boss = true, cap: Strip = "red", allTrim?: Strip): void {
 	const A0 = rad(-40);
 	const A1 = rad(165);
 	const spot = (ang: number, y: number, h: number) => {
@@ -719,11 +727,8 @@ function tasset(m: Soup): void {
 		return V3(x + 0.02, y, z);
 	};
 	sheet(m, (u, v) => spot(A1 + (A0 - A1) * u, 0.95 - v * 1.42, -0.015), 16, [{ to: 1, rows: 4, s: "black", ur: 1 }], 0.03);
-	const rows = 3;
-	const cols = 5;
 	for (let r = rows - 1; r >= 0; r--) {
-		const top = 0.9 - r * 0.46;
-		const high = 0.62;
+		const top = 0.9 - r * pitch;
 		const last = r === rows - 1;
 		for (let c = 0; c < cols; c++) {
 			const mid = A0 + ((A1 - A0) * (c + 0.5)) / cols;
@@ -731,8 +736,8 @@ function tasset(m: Soup): void {
 			const o: Vector2[] = [
 				new Vector2(-1, 0), new Vector2(-1, -0.35), new Vector2(-1, -0.74), new Vector2(-0.5, -0.9), new Vector2(0, -1), new Vector2(0.5, -0.9), new Vector2(1, -0.74), new Vector2(1, -0.35), new Vector2(1, 0), new Vector2(0, 0),
 			].map((q) => new Vector2(q.X * 0.22, q.Y * high));
-			const trim: Strip = last ? "gold" : "black";
-			plate(m, o, new Vector2(0, -high * 0.5), [[0, -0.02, trim], [0, 0.035, trim], [0.02, 0.05, trim], [0.04, 0.03, trim]], "red", 0.02, (x, y, h) => spot(mid + (x / 0.22) * half, top + y, 0.02 + h + (-y / high) * 0.08), 1);
+			const trim: Strip = allTrim ?? (last ? "gold" : "black");
+			plate(m, o, new Vector2(0, -high * 0.5), [[0, -0.02, trim], [0, 0.035, trim], [0.02, 0.05, trim], [0.04, 0.03, trim]], cap, 0.02, (x, y, h) => spot(mid + (x / 0.22) * half, top + y, 0.02 + h + (-y / high) * 0.08), 1);
 		}
 	}
 	// Knee cop: turns with the thigh and covers its end when the knee bends.
@@ -743,10 +748,15 @@ function tasset(m: Soup): void {
 	};
 	sheet(m, cop, 12, [{ to: 1, rows: 7, s: "red", ur: 0.6 }], 0.03);
 	tube(m, along((t) => cop(t, 0), 12), 0.028);
-	lathe(m, facing(V3(0, -0.8, -0.5), V3(0, 0, -1)), [[0.27, -0.08], [0.27, 0.05], [0.235, 0.09], [0.2, 0.06], [0.1, 0.1, "black"], [0.08, 0.13], [0, 0.15]], 6);
+	if (boss) lathe(m, facing(V3(0, -0.8, -0.5), V3(0, 0, -1)), [[0.27, -0.08], [0.27, 0.05], [0.235, 0.09], [0.2, 0.06], [0.1, 0.1, "black"], [0.08, 0.13], [0, 0.15]], 6);
+	else {
+		// One hexagonal scute on the knee: bevelled silver rim, black ring, lacquer field with a growth ring.
+		const kc = facing(V3(0, -0.8, -0.5), V3(0, 0, -1), Vector3.yAxis);
+		lathe(m, kc, [[0.22, -0.08], [0.22, 0.03, "dgold"], [0.2, 0.06, "hi"], [0.165, 0.06], [0.145, 0.035, "dgold"], [0.125, 0.05, "black"], [0.1, 0.06, "red"], [0.085, 0.065, "hi"], [0.07, 0.06, "red"], [0, 0.07, "red"]], 6, 1, PI / 6);
+	}
 }
 
-function greave(m: Soup): void {
+function greave(m: Soup, bands: Band[] = [{ to: 0.76, rows: 3, s: "inlay", ur: 1 }, { to: 1, rows: 1, s: "fil", ur: 3 }], snake = false): void {
 	// Wraps the shin and both sides (270 degrees); open at the calf, with the rear corners cut low so the knee can fold.
 	const f: Surface = (u, v) => {
 		const a = rad(135) * (1 - 2 * u);
@@ -756,16 +766,31 @@ function greave(m: Soup): void {
 		const [x, z] = polar(a, 0.41 + h, 0.485 + h + 0.05 * math.max(0, cos(a)) ** 4, 4.6);
 		return V3(x, top + (-0.36 - top) * v, z);
 	};
-	sheet(m, f, 24, [{ to: 0.76, rows: 3, s: "inlay", ur: 1 }, { to: 1, rows: 1, s: "fil", ur: 3 }], 0.03);
+	sheet(m, f, 24, bands, 0.03);
 	const rim: Vector3[] = [];
 	for (let i = 0; i <= 3; i++) rim.push(f(0, i / 3));
 	for (let i = 1; i <= 24; i++) rim.push(f(i / 24, 1));
 	for (let i = 2; i >= 0; i--) rim.push(f(1, i / 3));
 	for (let i = 23; i >= 1; i--) rim.push(f(i / 24, 0));
 	tube(m, rim, 0.028, true);
+	if (snake) {
+		// A fine sinuous silver line down the shin (the Black Tortoise's snake), with a row of scale beads along it.
+		const at = (v: number) => {
+			const u = 0.5 + 0.045 * sin(v * 5.5 * PI);
+			const p = f(u, v);
+			const n = f(u + 0.01, v).sub(f(u - 0.01, v)).Cross(f(u, v + 0.01).sub(f(u, v - 0.01))).Unit;
+			return p.add((n.Z < 0 ? n : n.mul(-1)).mul(0.018));
+		};
+		const pts = along((t) => at(0.06 + t * 0.66), 40);
+		blade(m, pts, (t) => 0.02 * math.min(1, 0.35 + 6 * t) * (1 - 0.45 * t), 0.012, V3(0, 0, -1), "hi");
+		for (let i = 1; i < 6; i++) {
+			const p = at(0.06 + (i / 6) * 0.66);
+			rivet(m, p.add(V3(0, 0, -0.004)), V3(0, 0, -1), 0.026);
+		}
+	}
 }
 
-function boot(m: Soup): void {
+function boot(m: Soup, toe = true): void {
 	// Side guard all round, sole trim, heel plate, ankle band, toe plate.
 	const wall: Surface = (u, v) => {
 		const a = -u * 2 * PI + PI;
@@ -787,6 +812,7 @@ function boot(m: Soup): void {
 		const [x, z] = polar(t * 2 * PI, 0.42, 0.5, 4);
 		return V3(x, 0.1 + 0.04 * cos(t * 2 * PI), z + 0.22);
 	}, 24).filter((_, i) => i < 24), 0.05, true, 4);
+	if (!toe) return;
 	lathe(m, facing(V3(0, -0.17, 0.71), V3(0, 0, 1)), [[0.2, -0.06], [0.2, 0.03], [0.17, 0.06], [0.14, 0.03], [0, 0.07, "black"]], 6);
 	const cf = CFrame.fromMatrix(V3(0, -0.09, -0.5), Vector3.xAxis, V3(0, 0.38, 0.92).Unit);
 	const o = [new Vector2(-0.3, -0.28), new Vector2(-0.31, -0.02), new Vector2(-0.18, 0.2), new Vector2(0, 0.38), new Vector2(0.18, 0.2), new Vector2(0.31, -0.02), new Vector2(0.3, -0.28), new Vector2(0, -0.32)];
@@ -835,6 +861,640 @@ function sabre(m: Soup): void {
 	lathe(m, new CFrame(X, -2.24, 0), [[0.085, 0.02, "gem"], [0.07, -0.05, "gem"], [0, -0.09, "gem"]], 6);
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Blue tier (tortoise_blue): the same Black Tortoise family a step below gold. Silver trim, navy lacquer, no gems, no wings or
+// horns; a plain ribbed bowl, one hexagonal scute on the brow, the sternum and the buckle, and the bare cape at the back.
+// ---------------------------------------------------------------------------------------------------------------------
+function helmBlue(m: Soup): void {
+	const bowl = (phi: number, th: number) => {
+		const c = cos(th) ** 0.75;
+		return V3(0.665 * c * sin(phi), 0.4 + 0.47 * sin(th), -0.685 * c * cos(phi));
+	};
+	sheet(m, (u, v) => bowl(-u * 2 * PI, (v * PI) / 2), 24, [{ to: 1, rows: 6, s: "red", ur: 3 }], 0.03, false);
+	for (let i = 0; i < 6; i++) tube(m, along((t) => bowl((i / 6) * 2 * PI, 0.22 + t * 1.25).mul(1.035), 9), (t) => 0.048 - 0.016 * t, false, 6);
+	// Brow band: bevelled silver rims round a cloud-scroll band.
+	lathe(m, new CFrame(0, 0, 0), [[0.6, 0.31], [0.71, 0.3], [0.745, 0.33], [0.71, 0.36], [0.7, 0.48, "fil"], [0.73, 0.505], [0.71, 0.53], [0.6, 0.53]], 40, 3);
+	// One hexagonal scute on the brow, with a rivet for a boss.
+	// Seated on the bowl (its front is about 0.6 forward at this height, sloping back about 32 degrees).
+	const tilt = new CFrame(0, 0.665, -0.6).mul(CFrame.Angles(rad(32), 0, 0));
+	const bend: Bend = (x, y, h) => tilt.PointToWorldSpace(V3(x, y, -h + 0.9 * x * x));
+	plate(m, polygon(6, 0.135, PI / 6), new Vector2(0, 0), [...edge(0.03, 0.045), [0.045, 0.045, "black"]], "red", 0.02, bend, 2);
+	rivet(m, bend(0, 0, 0.045), tilt.LookVector, 0.038);
+	// Low finial knop, and a low spine ridge over the crown from brow to nape (the gold helm's crest, cut down to a plain keel),
+	// beaded like a snake's back.
+	lathe(m, new CFrame(0, 0.84, 0), [[0.15, -0.05], [0.15, 0.02], [0.125, 0.06, "hi"], [0.085, 0.08], [0.07, 0.1, "dgold"], [0.05, 0.11], [0.06, 0.14, "hi"], [0, 0.17]], 8);
+	const keel = (s: number) => {
+		const psi = s * rad(78);
+		return bowl(s < 0 ? 0 : PI, PI / 2 - math.abs(psi)).mul(1.03);
+	};
+	const ridge = along((t) => keel(-0.92 + t * 1.84), 30);
+	blade(m, ridge, (t) => 0.11 * math.sin(PI * t) ** 0.7, 0.026, Vector3.xAxis, "gold");
+	for (let i = 1; i < 9; i++) {
+		if (i === 4 || i === 5) continue; // under the knop
+		const p = keel(-0.92 + (i / 9) * 1.84);
+		const up = p.sub(V3(0, 0.4, 0)).Unit;
+		for (const sx of [-1, 1]) rivet(m, p.add(V3(sx * 0.034, 0, 0)).add(up.mul(0.02)), V3(sx, 0, 0).add(up).Unit, 0.024);
+	}
+	// Short lamellar neck guard, open at the face.
+	const A0 = rad(66);
+	const A1 = rad(294);
+	const curtain: Surface = (u, v) => {
+		const a = A1 + (A0 - A1) * u;
+		const back = math.sin(((a - A0) / (A1 - A0)) * PI);
+		const r = 0.69 + 0.03 * v + 0.12 * v * v * (0.4 + 0.6 * back);
+		return V3(r * sin(a), 0.36 - v * (0.5 + 0.08 * back), -r * cos(a));
+	};
+	sheet(m, curtain, 18, [{ to: 0.42, rows: 2, s: "lam", ur: 1.25 }, { to: 0.84, rows: 2, s: "lam", ur: 1.25, uo: 1 / 32 }, { to: 1, rows: 1, s: "plain", ur: 4 }], 0.04);
+	const rim: Vector3[] = [];
+	for (let i = 0; i <= 5; i++) rim.push(curtain(0, i / 5));
+	for (let i = 1; i <= 20; i++) rim.push(curtain(i / 20, 1));
+	for (let i = 4; i >= 0; i--) rim.push(curtain(1, i / 5));
+	tube(m, rim, 0.036);
+}
+
+function torsoBlue(m: Soup): void {
+	const shell: Surface = (u, v) => {
+		const y = 1.18 - v * 2.32;
+		const [sx, sz] = shellAt(y);
+		const [x, z] = boxy(u * 2 * PI + PI, sx, sz, 0.4);
+		return V3(x, y, z);
+	};
+	sheet(m, shell, 40, [{ to: 0.5, rows: 5, s: "red", ur: 4 }, { to: 1, rows: 4, s: "black", ur: 2 }], 0.03, false);
+	{
+		const [sx, sz] = shellAt(-1.12);
+		tube(m, loop(sx, sz, -1.12, 0.4, 40), 0.045, true);
+		tube(m, along((t) => V3(0.66 * sin(t * 2 * PI), 1.3 - 0.07 * cos(t * 2 * PI), -0.66 * cos(t * 2 * PI) - 0.02), 32).filter((_, i) => i < 32), 0.045, true);
+		tube(m, loop(0.64, 0.54, 1.24, 0.8, 30), 0.09, true, 8, "plain", 0.8);
+	}
+	// Breast plates, silver-rimmed navy, one rivet each.
+	const from = m.p.size();
+	const breast = [
+		new Vector2(0.05, 1.02), new Vector2(0.4, 1.06), new Vector2(0.72, 0.98), new Vector2(0.88, 0.72), new Vector2(0.9, 0.36), new Vector2(0.8, 0.0), new Vector2(0.52, -0.2), new Vector2(0.24, -0.2), new Vector2(0.05, -0.1), new Vector2(0.05, 0.5),
+	];
+	plate(m, breast, new Vector2(0.46, 0.44), [...edge(0.075, 0.085), [0.085, 0.06, "black"], [0.1, 0.06, "black"], [0.108, 0.08, "hi"], [0.12, 0.08, "gold"], [0.13, 0.064, "dgold"]], "red", 0.05, chestBend, 3);
+	rivet(m, chestBend(0.74, 0.84, 0.1), V3(0.2, 0, -1), 0.05);
+	m.mirror(from, true);
+	// A single hexagonal scute on the sternum, over the seam of the plates.
+	const st = facing(chestBend(0, 0.5, 0.11), V3(0, 0.08, -1), Vector3.zAxis);
+	lathe(m, st, [[0.23, -0.12], [0.23, 0.03, "dgold"], [0.205, 0.07, "hi"], [0.17, 0.07], [0.15, 0.04, "dgold"], [0.12, 0.06, "black"], [0.1, 0.08, "red"], [0, 0.1, "red"]], 6, 1, PI / 6);
+	rivet(m, st.PointToWorldSpace(V3(0, 0.1, 0)), st.UpVector, 0.05);
+	// Lamellar belly: fewer, broader plates than the red tier.
+	for (let row = 3; row >= 0; row--) {
+		const top = 0.06 - row * 0.285;
+		const cols = row % 2 === 0 ? 9 : 8;
+		for (let c = 0; c < cols; c++) {
+			const a = (c - (cols - 1) / 2) * rad(23);
+			const o = [v2(-1, 0), v2(-1, -0.28), v2(-0.62, -0.4), v2(0, -0.44), v2(0.62, -0.4), v2(1, -0.28), v2(1, 0)];
+			const on: Bend = (x, y, h) => {
+				const ang = a + x * rad(11.3);
+				const yy = top + y - (row === 0 ? 0.24 * math.clamp((math.abs(ang) - rad(28)) / rad(50), 0, 1) ** 1.6 : 0);
+				const [sx, sz] = shellAt(yy);
+				const [px, pz] = polar(ang, sx, sz, 5);
+				const out = 0.012 + h - y * 0.12;
+				const d = V3(px / sx, 0, pz / sz).Unit;
+				return V3(px, yy, pz).add(d.mul(out));
+			};
+			plate(m, o, v2(0, -0.2), [[0, -0.02, "dgold"], [0, 0.026, "dgold"], [0.02, 0.036, "hi"], [0.05, 0.03, "gold"], [0.065, 0.022, "dgold"]], "plain", 0.025, on, 1);
+		}
+	}
+}
+
+function waistBlue(m: Soup): void {
+	const belt: Surface = (u, v) => {
+		const [x, z] = boxy(u * 2 * PI + PI, 0.93, 0.68, 0.55);
+		return V3(x, 0.15 - v * 0.28, z - 0.04);
+	};
+	sheet(m, belt, 36, [{ to: 1, rows: 1, s: "fil", ur: 5 }], 0.03, false);
+	tube(m, loop(0.94, 0.69, 0.15, 0.55, 40, -0.04), 0.04, true);
+	tube(m, loop(0.94, 0.69, -0.13, 0.55, 40, -0.04), 0.04, true);
+	// Hexagonal buckle: silver frame, navy field, no stone.
+	const bk = facing(V3(0, 0.01, -0.72), V3(0, 0, -1));
+	lathe(m, bk, [[0.3, -0.06], [0.3, 0.06], [0.27, 0.1, "hi"], [0.23, 0.1], [0.21, 0.06, "dgold"], [0.17, 0.08, "red"], [0, 0.11, "red"]], 6, 2, PI / 6);
+	rivet(m, bk.PointToWorldSpace(V3(0, 0.11, 0)), V3(0, 0, -1), 0.05);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// White tier (tortoise_white): the plainest of the family. Tan leather with a faint pressed shell pattern, dark iron rims and
+// rivets, linen bands with a running stitch. Helmet, breastplate and belt only: no shoulders, no leg armour, no cape.
+// ---------------------------------------------------------------------------------------------------------------------
+function helmWhite(m: Soup): void {
+	const bowl = (phi: number, th: number) => {
+		const c = cos(th) ** 0.75;
+		return V3(0.665 * c * sin(phi), 0.4 + 0.45 * sin(th), -0.685 * c * cos(phi));
+	};
+	sheet(m, (u, v) => bowl(-u * 2 * PI, 0.06 + (v * (PI / 2 - 0.06))), 24, [{ to: 1, rows: 5, s: "red", ur: 2 }], 0.03, false);
+	// Forged iron brow band with a rolled lower edge, eight rivets round it, and a small iron cap on the crown.
+	lathe(m, new CFrame(0, 0, 0), [[0.6, 0.31], [0.705, 0.3], [0.738, 0.325, "hi"], [0.742, 0.4], [0.725, 0.44, "dgold"], [0.6, 0.45]], 40, 3);
+	for (let i = 0; i < 8; i++) {
+		const a = (i / 8) * 2 * PI + PI / 8;
+		const d = V3(sin(a), 0, -cos(a));
+		rivet(m, V3(0, 0.375, 0).add(d.mul(0.742)), d, 0.03);
+	}
+	lathe(m, new CFrame(0, 0.835, 0), [[0.16, -0.05], [0.16, 0.0], [0.135, 0.03, "hi"], [0.08, 0.045], [0, 0.05]], 8);
+	rivet(m, V3(0, 0.885, 0), Vector3.yAxis, 0.035);
+	// Neck flap in the same dark teal leather as the belt and collar, with a stitched linen hem.
+	const A0 = rad(70);
+	const A1 = rad(290);
+	const flap: Surface = (u, v) => {
+		const a = A1 + (A0 - A1) * u;
+		const r = 0.7 + 0.1 * v * v;
+		return V3(r * sin(a), 0.33 - v * 0.42, -r * cos(a));
+	};
+	sheet(m, flap, 16, [{ to: 0.8, rows: 1, s: "inlay", ur: 2 }, { to: 1, rows: 1, s: "plain", ur: 4 }], 0.035);
+}
+
+function torsoWhite(m: Soup): void {
+	const shell: Surface = (u, v) => {
+		const y = 1.18 - v * 2.32;
+		const [sx, sz] = shellAt(y);
+		const [x, z] = boxy(u * 2 * PI + PI, sx, sz, 0.4);
+		return V3(x, y, z);
+	};
+	sheet(m, shell, 40, [{ to: 0.5, rows: 5, s: "red", ur: 4 }, { to: 1, rows: 4, s: "black", ur: 2 }], 0.03, false);
+	{
+		const [sx, sz] = shellAt(-1.12);
+		tube(m, loop(sx, sz, -1.12, 0.4, 40), 0.035, true);
+		// Collar roll in dyed dark teal leather (xuan), the one cool accent of the white tier.
+		tube(m, loop(0.64, 0.54, 1.24, 0.8, 30), 0.08, true, 8, "inlay", 0.8);
+	}
+	// One domed leather plastron across the chest: iron rim, a stitched linen band inside it, six rivets.
+	const half = [
+		new Vector2(0.0, 1.0), new Vector2(0.4, 1.05), new Vector2(0.72, 0.97), new Vector2(0.87, 0.72), new Vector2(0.88, 0.36), new Vector2(0.78, 0.02), new Vector2(0.5, -0.18), new Vector2(0.0, -0.24),
+	];
+	const outline: Vector2[] = [...half];
+	for (let i = half.size() - 2; i >= 1; i--) outline.push(new Vector2(-half[i].X, half[i].Y));
+	plate(m, outline, new Vector2(0, 0.42), [...edge(0.05, 0.065), [0.07, 0.05, "plain"], [0.12, 0.05, "plain"], [0.125, 0.04, "red"]], "red", 0.1, chestBend, 4);
+	for (const [x, y] of [[0.66, 0.9], [0.8, 0.36], [0.46, -0.08]]) {
+		for (const sx of [-1, 1]) rivet(m, chestBend(sx * x, y, 0.085), V3(sx * 0.2, 0, -1), 0.035);
+	}
+}
+
+function waistWhite(m: Soup): void {
+	const belt: Surface = (u, v) => {
+		const [x, z] = boxy(u * 2 * PI + PI, 0.93, 0.68, 0.55);
+		return V3(x, 0.13 - v * 0.24, z - 0.04);
+	};
+	sheet(m, belt, 36, [{ to: 1, rows: 1, s: "inlay", ur: 5 }], 0.03, false);
+	// Plain square iron buckle with a tongue.
+	const bk = new CFrame(0, 0.01, -0.73);
+	const sq = [v2(-0.17, -0.14), v2(0.17, -0.14), v2(0.17, 0.14), v2(-0.17, 0.14)];
+	plate(m, sq, v2(0, 0), [[0, -0.03], [0, 0.03, "dgold"], [0.02, 0.05, "hi"], [0.04, 0.05], [0.055, 0.02, "dgold"]], "black", 0.0, (x, y, h) => bk.PointToWorldSpace(V3(x, y, -h + 0.25 * x * x)), 1);
+	tube(m, [bk.PointToWorldSpace(V3(0, -0.1, -0.05)), bk.PointToWorldSpace(V3(0, 0.12, -0.05))], 0.022, false, 6);
+	for (const du of [-0.17, -0.1, 0.1, 0.17]) {
+		const p = belt(0.5 + du, 0.5);
+		const out = V3(p.X, 0, p.Z + 0.04).Unit;
+		rivet(m, p.add(out.mul(0.01)), out, 0.03);
+	}
+}
+
+/** White boot (on the lower leg): a turned-down leather cuff with a dark iron rim, and an ankle strap with a square iron buckle outside. */
+function bootWhite(m: Soup): void {
+	const ring = (y: number, rx: number, rz: number) =>
+		along((t) => {
+			const [x, z] = polar(t * 2 * PI, rx, rz, 4.6);
+			return V3(x, y, z);
+		}, 28).filter((_, i) => i < 28);
+	// The limb runs y -0.94..0.94 (half widths about 0.37 x 0.44, narrowing to the knee); the boot top shows at about y 0.8.
+	sheet(m, (u, v) => {
+		const [x, z] = polar(-u * 2 * PI + PI, 0.4 + 0.015 * v, 0.46 + 0.015 * v, 4.6);
+		return V3(x, 0.8 - 0.24 * v, z);
+	}, 28, [{ to: 1, rows: 1, s: "red", ur: 2 }], 0.02);
+	tube(m, ring(0.8, 0.412, 0.472), 0.026, true, 5);
+	tube(m, ring(0.56, 0.42, 0.48), 0.016, true, 4, "dgold");
+	sheet(m, (u, v) => {
+		const [x, z] = polar(-u * 2 * PI + PI, 0.385, 0.45, 4.6);
+		return V3(x, -0.5 - 0.1 * v, z);
+	}, 28, [{ to: 1, rows: 1, s: "black", ur: 3 }], 0.02);
+	const cf = CFrame.fromMatrix(V3(0.39, -0.55, 0), Vector3.zAxis, Vector3.yAxis);
+	const sq = [v2(-0.075, -0.065), v2(0.075, -0.065), v2(0.075, 0.065), v2(-0.075, 0.065)];
+	plate(m, sq, v2(0, 0), [[0, -0.02], [0, 0.02, "dgold"], [0.012, 0.032, "hi"], [0.024, 0.032], [0.034, 0.012, "dgold"]], "black", 0, (x, y, h) => cf.PointToWorldSpace(V3(x, y, -h)), 1);
+	tube(m, [cf.PointToWorldSpace(V3(0, -0.05, -0.03)), cf.PointToWorldSpace(V3(0, 0.06, -0.03))], 0.012, false, 5);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Legendary Grey Wolf (wolf_red): cold blue-grey steel engraved with claw marks, silver trim, grey fur, crimson accents and
+// ice-blue gems (WOLF_STRIPS atlas). Fang-pointed plates and lamellae, a fur ruff, swept-back helm fins under a crescent.
+// ---------------------------------------------------------------------------------------------------------------------
+/** Frame at `pos` whose Z axis is `normal` and whose Y axis is kept near `up`: x, y lie on the surface, z points out of it. */
+function frameOn(pos: Vector3, normal: Vector3, up = Vector3.yAxis): CFrame {
+	const z = normal.Unit;
+	const x = up.Cross(z).Unit;
+	return CFrame.fromMatrix(pos, x, z.Cross(x), z);
+}
+/** Round ice gem: a bevelled silver collar and a domed cabochon, brighter towards its crown (no facets, no hexagon). cf's Y points out. */
+function roundGem(m: Soup, cf: CFrame, r: number): void {
+	lathe(m, cf, [[r * 1.32, -0.04], [r * 1.32, r * 0.18, "dgold"], [r * 1.24, r * 0.34, "hi"], [r * 1.08, r * 0.34], [r * 1.0, r * 0.18, "dgold"]], 16);
+	m.solid(() => {
+		const P = (k: number, i: number) => {
+			const e = (k / 4) * (PI / 2);
+			const a = (i / 16) * 2 * PI;
+			return cf.PointToWorldSpace(V3(r * cos(e) * cos(a), r * 0.15 + r * 0.8 * sin(e), r * cos(e) * sin(a)));
+		};
+		for (let k = 0; k < 4; k++) {
+			for (let i = 0; i < 16; i++) {
+				const lit = k === 2 && (i === 5 || i === 6) ? 0.3 : 0;
+				const g = (q: number) => uvIn("gem", 0.5, math.min(1, q + lit));
+				m.quad(P(k, i), P(k, i + 1), P(k + 1, i + 1), P(k + 1, i), g(k * 0.22), g(k * 0.22), g(0.1 + (k + 1) * 0.22), g(0.1 + (k + 1) * 0.22));
+			}
+		}
+	});
+}
+/** Round silver stud. */
+function stud(m: Soup, pos: Vector3, axis: Vector3, r: number): void {
+	lathe(m, facing(pos, axis), [[r, -0.01], [r, r * 0.25, "dgold"], [r * 0.85, r * 0.55, "hi"], [r * 0.4, r * 0.8], [0, r * 0.85]], 10);
+}
+/** A silver crescent: arc of radius r round `c` in the plane of x and y (unit vectors), from a0 to a1 (radians), tapered at both horns. */
+function crescent(m: Soup, c: Vector3, x: Vector3, y: Vector3, r: number, a0: number, a1: number, w: number, strip: Strip = "gold"): void {
+	const pts = along((t) => {
+		const a = a0 + (a1 - a0) * t;
+		return c.add(x.mul(r * cos(a))).add(y.mul(r * sin(a)));
+	}, 20);
+	blade(m, pts, (t) => w * math.sin(math.max(0.03, t) * PI) ** 0.8 + 0.003, 0.03, x.Cross(y), strip);
+}
+/** A band of fur hanging from a line: root(u) along it, out(u) the way the locks lie; n locks, each with a round tip, one texture lock each. */
+function furBand(m: Soup, root: (u: number) => Vector3, out: (u: number) => Vector3, reach: number, drop: number, n: number): void {
+	sheet(m, (u, v) => {
+		const q = ((u * n) % 1) * 2 - 1;
+		const L = 1 - 0.14 * q * q;
+		return root(u).add(out(u).mul(reach * v * L + 0.05 * sin(v * PI))).add(V3(0, -drop * v * L, 0));
+	}, n * 6, [{ to: 1, rows: 3, s: "fur", ur: (n * 40) / 1024 }], 0.03);
+}
+/** A claw: a tapered, hooked blade from `root`, first along `a`, then towards `b` (both offsets from root). */
+function claw(m: Soup, root: Vector3, a: Vector3, b: Vector3, w: number, flat: Vector3, strip: Strip): void {
+	blade(m, curve(root, root.add(a), root.add(b), 12), (t) => w * math.min(1, 0.4 + t * 4) * (1 - t) ** 1.1 + 0.003, 0.03, flat, strip);
+}
+
+function wolfHelm(m: Soup): void {
+	const bowl = (phi: number, th: number) => {
+		const c = cos(th) ** 0.75;
+		return V3(0.665 * c * sin(phi), 0.4 + 0.5 * sin(th), -0.685 * c * cos(phi));
+	};
+	sheet(m, (u, v) => bowl(-u * 2 * PI, (v * PI) / 2), 26, [{ to: 1, rows: 7, s: "red", ur: 3 }], 0.03, false);
+	for (let i = 0; i < 4; i++) tube(m, along((t) => bowl(((i + 0.5) / 4) * 2 * PI, t * 1.5), 7), 0.024);
+	// Low keel from brow to nape.
+	const keel = along((s) => {
+		const p = s < 0.5 ? bowl(0, 0.62 + (PI / 2 - 0.62) * (s / 0.5)) : bowl(PI, PI / 2 - (PI / 2 - 0.5) * ((s - 0.5) / 0.5));
+		return p.add(p.sub(V3(0, 0.4, 0)).Unit.mul(0.03));
+	}, 24);
+	blade(m, keel, (t) => 0.035 + 0.02 * sin(t * PI), 0.022, Vector3.xAxis, "gold");
+	// Brow band.
+	lathe(m, new CFrame(0, 0, 0), [[0.6, 0.31], [0.71, 0.3], [0.745, 0.33], [0.71, 0.36], [0.7, 0.5, "fil"], [0.735, 0.53], [0.71, 0.56], [0.6, 0.56]], 40, 3);
+	// Forehead: a crimson shield with a round ice gem, and the great silver crescent rising over it.
+	const tilt = new CFrame(0, 0.6, -0.75).mul(CFrame.Angles(rad(10), 0, 0));
+	const shield = [v2(0, -0.24), v2(0.13, -0.16), v2(0.17, 0.06), v2(0.12, 0.2), v2(0, 0.25), v2(-0.12, 0.2), v2(-0.17, 0.06), v2(-0.13, -0.16)];
+	plate(m, shield, v2(0, 0.02), [...thin(0.03, 0.06), [0.045, 0.065, "black"]], "plain", 0.02, (x, y, h) => tilt.PointToWorldSpace(V3(x, y, -h + 0.6 * x * x)), 2);
+	roundGem(m, facing(tilt.PointToWorldSpace(V3(0, 0.03, -0.085)), tilt.LookVector), 0.075);
+	const up = V3(0, 1, 0.22).Unit;
+	crescent(m, V3(0, 1.18, -0.66), Vector3.xAxis, up, 0.54, rad(200), rad(340), 0.11);
+	crescent(m, V3(0, 1.17, -0.67), Vector3.xAxis, up, 0.46, rad(214), rad(326), 0.036, "dgold");
+	// Each side: a wolf-ear cheek guard swept back, and four silver plumes streaming back over it.
+	const from = m.p.size();
+	// Frame on the side of the head: x forward, y up, z out.
+	const ec = CFrame.fromMatrix(V3(0.69, 0.1, 0.02), V3(0, 0, -1), Vector3.yAxis);
+	const ear = [v2(0.26, 0.34), v2(0.3, 0.05), v2(0.26, -0.26), v2(0.12, -0.42), v2(-0.06, -0.42), v2(-0.24, -0.28), v2(-0.42, -0.02), v2(-0.56, 0.26), v2(-0.68, 0.52), v2(-0.42, 0.42), v2(-0.18, 0.4), v2(0.06, 0.4)];
+	const earBend: Bend = (x, y, h) => ec.PointToWorldSpace(V3(x, y, h - 0.22 * x * x - 0.06 * math.max(0, -y)));
+	plate(m, ear, v2(-0.04, 0.02), [...edge(0.04, 0.07), [0.06, 0.055, "black"], [0.07, 0.065, "dgold"]], "red", 0.04, earBend, 3);
+	// Crimson inner ear, raised.
+	const inner = ear.map((q) => q.sub(v2(-0.1, 0.04)).mul(0.5).add(v2(-0.14, 0.06)));
+	plate(m, inner, v2(-0.14, 0.06), thin(0.025, 0.05), "plain", 0.02, (x, y, h) => earBend(x, y, h + 0.07), 2);
+	stud(m, earBend(0.14, -0.22, 0.1), ec.ZVector, 0.04);
+	stud(m, earBend(0.16, 0.24, 0.1), ec.ZVector, 0.04);
+	// Plumes: long, thin, streaming back from the temple and curling down at the ends.
+	const flat = V3(0.97, 0.06, -0.22).Unit;
+	for (let i = 0; i < 4; i++) {
+		const r = V3(0.68 + 0.02 * i, 0.68 - 0.07 * i, -0.04 + 0.05 * i);
+		const tip = V3(0.9 - 0.02 * i, 0.74 - 0.13 * i, 1.22 - 0.07 * i);
+		const pts = along((t) => {
+			const a = r.Lerp(tip, t);
+			return a.add(V3(0.04 * sin(t * PI), 0.16 * sin(t * PI * 0.8), 0));
+		}, 14);
+		const w = 0.085 - 0.01 * i;
+		blade(m, pts, (t) => w * math.min(1, 0.35 + t * 5) * (1 - t) ** 0.8 + 0.003, 0.024, flat, i === 1 ? "plain" : "gold");
+		if (i !== 1) for (const q of [-1, 1]) tube(m, pts.filter((_, k) => k > 1 && k < 11).map((p) => p.add(flat.mul(q * 0.022))), 0.008, false, 4, "dgold");
+	}
+	lathe(m, facing(V3(0.68, 0.6, 0.02), Vector3.xAxis), [[0.17, -0.02], [0.17, 0.05, "dgold"], [0.155, 0.08, "hi"], [0.12, 0.07], [0.11, 0.05, "black"]], 16);
+	roundGem(m, facing(V3(0.74, 0.6, 0.02), Vector3.xAxis), 0.065);
+	m.mirror(from, true);
+	// Smooth neck guard of two lames, at the back only (the cheek guards cover the sides).
+	const A0 = rad(112);
+	const A1 = rad(248);
+	for (const [v0, v1, push] of [[0, 0.58, 0.03], [0.46, 1, 0]] as [number, number, number][]) {
+		const lame: Surface = (u, v) => {
+			const vv = v0 + (v1 - v0) * v;
+			const a = A1 + (A0 - A1) * u;
+			const r = 0.7 + 0.05 * vv + 0.14 * vv * vv + push;
+			return V3(r * sin(a), 0.38 - vv * 0.66, -r * cos(a));
+		};
+		sheet(m, lame, 16, [{ to: 1, rows: 2, s: "red", ur: 1 }], 0.035);
+		const rim: Vector3[] = [];
+		for (let i = 0; i <= 3; i++) rim.push(lame(0, i / 3));
+		for (let i = 1; i <= 16; i++) rim.push(lame(i / 16, 1));
+		for (let i = 2; i >= 0; i--) rim.push(lame(1, i / 3));
+		tube(m, rim, 0.022, false, 5, "dgold");
+	}
+}
+
+/** Thin bevel in dark silver: the edge of most wolf plates (only the outer contours carry a bright rim). */
+const thin = (w: number, h: number): Step[] => [[0, -0.03], [0, h * 0.6, "dgold"], [w * 0.45, h, "dgold"], [w, h * 0.75, "dgold"]];
+/** Heart-guard: a shield of the cuirass's own engraved steel over the sternum, a low crescent in relief, a thin dark bevel. */
+function heartGuard(m: Soup): void {
+	const hg = [v2(0, 0.86), v2(0.2, 0.8), v2(0.33, 0.62), v2(0.35, 0.38), v2(0.28, 0.16), v2(0.15, 0.0), v2(0, -0.1), v2(-0.15, 0.0), v2(-0.28, 0.16), v2(-0.35, 0.38), v2(-0.33, 0.62), v2(-0.2, 0.8)];
+	plate(m, hg, v2(0, 0.42), [[0, 0.12], [0, 0.17, "dgold"], [0.025, 0.2, "dgold"], [0.05, 0.19, "dgold"]], "red", 0.06, chestBend, 4);
+	crescent(m, chestBend(0, 0.5, 0.265), Vector3.xAxis, Vector3.yAxis, 0.13, rad(200), rad(340), 0.03, "red");
+	// three claw-slash grooves raked across the lower shield: a dark blued cut with a bright lit wall on its upper side
+	const onCap = (x: number, y: number, lift: number) => {
+		const f = math.min(1, math.sqrt(x * x + (y - 0.42) * (y - 0.42)) / 0.4);
+		return chestBend(x, y, 0.19 + 0.06 * (1 - f * f) + lift);
+	};
+	for (const dx of [-0.115, 0, 0.115]) {
+		const path = (lift: number, o: number) =>
+			along((t) => onCap(0.12 + dx - 0.2 * t + 0.035 * math.sin(t * PI) + o, 0.37 - 0.33 * t + o * 0.6, lift), 10);
+		blade(m, path(0.01, 0), (t) => 0.028 * math.sin(math.min(1, t * 1.15) * PI) + 0.002, 0.008, V3(0, 0, -1), "black");
+		tube(m, path(0.018, -0.03), (t) => 0.008 * math.sin(t * PI) + 0.0015, false, 4, "hi");
+	}
+}
+
+function wolfTorso(m: Soup): void {
+	const shell: Surface = (u, v) => {
+		const y = 1.18 - v * 2.32;
+		const [sx, sz] = shellAt(y);
+		const [x, z] = boxy(u * 2 * PI + PI, sx, sz, 0.4);
+		return V3(x, y, z);
+	};
+	sheet(m, shell, 40, [{ to: 0.5, rows: 5, s: "red", ur: 4 }, { to: 1, rows: 4, s: "black", ur: 2 }], 0.03, false);
+	{
+		const [sx, sz] = shellAt(-1.12);
+		tube(m, loop(sx, sz, -1.12, 0.4, 40), 0.05, true);
+		tube(m, along((t) => V3(0.66 * sin(t * 2 * PI), 1.3 - 0.07 * cos(t * 2 * PI), -0.66 * cos(t * 2 * PI) - 0.02), 32).filter((_, i) => i < 32), 0.045, true);
+	}
+	// One breastplate across the chest, no centre seam: engraved steel inside a double silver rim.
+	const half = [v2(0.0, 1.02), v2(0.4, 1.06), v2(0.74, 0.98), v2(0.9, 0.7), v2(0.9, 0.32), v2(0.78, 0.0), v2(0.5, -0.16), v2(0.0, -0.22)];
+	const outline: Vector2[] = [...half];
+	for (let i = half.size() - 2; i >= 1; i--) outline.push(v2(-half[i].X, half[i].Y));
+	plate(m, outline, v2(0, 0.42), [...edge(0.04, 0.09), [0.05, 0.07, "plain"], [0.075, 0.07, "plain"], [0.085, 0.085, "dgold"], [0.1, 0.075, "dgold"]], "red", 0.08, chestBend, 4);
+	// Claw ribs: three raised silver slashes sweeping up and out over each side of the chest.
+	const from = m.p.size();
+	for (let k = 0; k < 3; k++) {
+		const pts = along((t) => chestBend(0.47 + 0.36 * t + 0.02 * k, 0.0 + 0.17 * k + 0.4 * t - 0.06 * sin(t * PI), 0.135 + 0.02 * sin(t * PI)), 12);
+		blade(m, pts, (t) => 0.04 * math.sin(math.max(0.04, t) * PI) ** 0.7 + 0.004, 0.026, V3(0.35, 0, -1).Unit, "gold");
+	}
+	stud(m, chestBend(0.74, 0.86, 0.11), V3(0.3, 0, -1), 0.045);
+	m.mirror(from, true);
+	heartGuard(m);
+	// The ice gem at the collar (it pulses, see chestGemAt), cradled by a small crescent.
+	const gemAt = chestBend(0, 0.97, 0.13);
+	roundGem(m, facing(gemAt, V3(0, 0.25, -1)), 0.1);
+	crescent(m, gemAt.add(V3(0, 0.01, -0.02)), Vector3.xAxis, Vector3.yAxis, 0.18, rad(205), rad(335), 0.04);
+	// Belly: four laminar hoops, each over the one below, a silver rim and studs on each.
+	for (let row = 3; row >= 0; row--) {
+		const top = -0.1 - row * 0.25;
+		const band = (u: number, v: number) => {
+			const y = top - v * 0.29;
+			const [sx, sz] = shellAt(y);
+			const o = 0.015 + 0.014 * (3 - row) + 0.025 * v;
+			const [x, z] = boxy(u * 2 * PI + PI, sx + o, sz + o, 0.4);
+			return V3(x, y, z);
+		};
+		sheet(m, band, 40, [{ to: 1, rows: 2, s: row % 2 === 1 ? "plain" : "fil", ur: 6 }], 0.03);
+		tube(m, along((t) => band(t, 1), 40).filter((_, i) => i < 40), 0.018, true, 5, "dgold");
+		for (let i = 0; i < 7; i++) {
+			const u = 0.5 + (i - 3) * 0.055;
+			const p = band(u, 0.55);
+			stud(m, p, V3(p.X, 0, p.Z).Unit, 0.035);
+		}
+	}
+	// Fur collar: three tidy layered bands, open at the throat, the lowest round the shoulders.
+	const collar: [number, number, number, number, number, number, number][] = [
+		// rx, rz, y, reach, drop, front gap (radians), locks
+		[0.94, 0.74, 1.06, 0.24, 0.36, 1.35, 15],
+		[0.8, 0.64, 1.2, 0.26, 0.3, 0.95, 14],
+		[0.66, 0.55, 1.31, 0.22, 0.22, 0.68, 12],
+	];
+	for (const [rx, rz, y, reach, drop, gap, n] of collar) {
+		const at = (u: number) => gap + u * (2 * PI - 2 * gap);
+		furBand(
+			m,
+			(u) => {
+				const [x, z] = boxy(at(u), rx, rz, 0.7);
+				return V3(x, y, z);
+			},
+			(u) => {
+				const [x, z] = boxy(at(u), rx, rz, 0.7);
+				return V3(x, 0, z).Unit;
+			},
+			reach,
+			drop,
+			n,
+		);
+	}
+	// Back: two layered fur bands over the top of the cape.
+	for (const [y, w, len, push, n] of [[0.66, 0.74, 0.36, 0, 6], [0.9, 0.84, 0.36, 0.035, 7]] as [number, number, number, number, number][]) {
+		furBand(m, (u) => {
+			const x = (u * 2 - 1) * w;
+			return V3(x, y, 0.9 - 0.12 * x * x + push);
+		}, () => V3(0, 0, 1), 0.06, len, n);
+	}
+}
+
+function wolfWaist(m: Soup): void {
+	const belt: Surface = (u, v) => {
+		const [x, z] = boxy(u * 2 * PI + PI, 0.93, 0.68, 0.55);
+		return V3(x, 0.17 - v * 0.32, z - 0.04);
+	};
+	sheet(m, belt, 36, [{ to: 1, rows: 1, s: "black", ur: 5 }], 0.03, false);
+	tube(m, loop(0.94, 0.69, 0.17, 0.55, 40, -0.04), 0.04, true);
+	tube(m, loop(0.94, 0.69, -0.15, 0.55, 40, -0.04), 0.04, true);
+	for (let i = 0; i < 16; i++) {
+		const a = (i / 16) * 2 * PI + PI / 16;
+		if (math.min(a, 2 * PI - a) < 0.5) continue;
+		const [x, z] = boxy(a, 0.95, 0.7, 0.55);
+		stud(m, V3(x, 0.01, z - 0.04), V3(x, 0, z).Unit, 0.045);
+	}
+	// Buckle: a long, low strap plate of cloud scrollwork, a little off centre, closed by two short silver bars.
+	const bk = frameOn(V3(-0.08, 0.01, -0.735), V3(0, 0, -1));
+	const bkAt: Bend = (x, y, h) => bk.PointToWorldSpace(V3(x, y, h - 0.3 * (x - 0.08) * (x - 0.08)));
+	sheet(m, (u, v) => bkAt(-0.36 + 0.72 * u, 0.075 - 0.15 * v, 0.035), 16, [{ to: 1, rows: 1, s: "fil", ur: 1.2 }], 0.02);
+	tube(m, [bkAt(-0.37, 0.085, 0.035), bkAt(0.37, 0.085, 0.035), bkAt(0.37, -0.085, 0.035), bkAt(-0.37, -0.085, 0.035)], 0.016, true, 5, "dgold");
+	for (const x of [-0.41, 0.41]) tube(m, [bkAt(x, -0.1, 0.04), bkAt(x, 0.1, 0.04)], 0.026, false, 6);
+	// Apron: three round-foot scales down the front, each over the next.
+	for (let k = 2; k >= 0; k--) {
+		const w = 0.2 - 0.025 * k;
+		const top = -0.12 - 0.2 * k;
+		const o = [v2(-w, 0), v2(-w, -0.16), v2(-w * 0.8, -0.24), v2(-w * 0.4, -0.29), v2(0, -0.3), v2(w * 0.4, -0.29), v2(w * 0.8, -0.24), v2(w, -0.16), v2(w, 0)];
+		plate(m, o, v2(0, -0.14), thin(0.03, 0.05), k === 2 ? "plain" : "red", 0.02, (x, y, h) => V3(x, top + y, -0.72 - h - 0.02 * (2 - k) + 0.12 * (top + y + 0.12) + 0.4 * x * x), 2);
+	}
+}
+
+function wolfShoulder(m: Soup, crest: boolean): void {
+	const J = V3(-0.26, 0.45, -0.02).add(crest ? V3(1.2, 0.33, 0.1) : Vector3.zero);
+	const lames: [Vector3, Vector3, Vector3, number][] = [
+		[V3(0.15, -0.16, 0), V3(0.7, -0.14, 0), V3(0.69, -0.52, 0), 0.48],
+		[V3(0.1, 0.06, 0), V3(0.79, 0.1, 0), V3(0.79, -0.22, 0), 0.53],
+		[V3(-0.04, 0.5, 0), V3(0.76, 0.5, 0), V3(0.73, 0.22, 0), 0.56],
+		[V3(-0.11, 0.57, 0), V3(0.72, 0.58, 0), V3(1.12, 0.7, 0), 0.6],
+	];
+	lames.forEach(([a, b, c, rz], k) => {
+		if (k >= 2 !== crest) return;
+		const f: Surface = (u, v) => {
+			const phi = (u * 2 - 1) * rad(82);
+			const q = bez(a, b, c, v);
+			const s = cos(phi);
+			const pull = s ** 0.6;
+			const x = a.X - 0.05 + (q.X - a.X + 0.05) * pull;
+			const lift = v * v * 0.2 * (1 - s);
+			return J.add(V3(x, q.Y - (k === 3 ? 0.34 : 0.26) * (1 - s) - lift, rz * sin(phi) * (0.8 + 0.2 * v)));
+		};
+		const bands: Band[] = k === 3 ? [{ to: 0.8, rows: 5, s: "red", ur: 1 }, { to: 1, rows: 1, s: "fil", ur: 3 }] : [{ to: 1, rows: 6, s: k === 1 ? "red" : "plain", ur: 1 }];
+		sheet(m, (u, v) => f(1 - u, v), 14, bands, 0.035);
+		const nrm = (u: number, v: number) => {
+			const n = f(u + 0.02, v).sub(f(u - 0.02, v)).Cross(f(u, math.min(1, v + 0.04)).sub(f(u, v - 0.04))).Unit;
+			return n.Dot(f(u, v).sub(J.sub(V3(0, 0.3, 0)))) < 0 ? n.mul(-1) : n;
+		};
+		for (const u of [0.13, 0.87]) stud(m, f(u, 0.86).add(nrm(u, 0.86).mul(0.006)), nrm(u, 0.86), 0.04);
+		tube(m, along((t) => f(0.03 + 0.94 * t, 1), 16), (t) => 0.026 * math.min(1, 0.2 + 8 * math.min(t, 1 - t)), false, 5, "gold");
+		const back = V3(0, 0, 1);
+		if (k < 3) {
+			// Hooked claws from the lower edge, sweeping back, in alternate silver and crimson; lower lames carry longer ones.
+			const len = k === 0 ? 0.42 : k === 1 ? 0.36 : 0.3;
+			for (let i = 0; i < 3; i++) {
+				const u = 0.36 + 0.2 * i;
+				const p = f(u, 0.96);
+				const down = p.sub(f(u, 0.8)).Unit;
+				claw(m, p.sub(down.mul(0.05)), down.mul(0.1).add(back.mul(len * 0.35)), down.mul(0.06).add(back.mul(len)).add(V3(0, 0.04, 0)), 0.075 - 0.008 * i, nrm(u, 0.97), i === 1 ? "plain" : "gold");
+			}
+		} else {
+			// Top lame: three great claws raking back over the shoulder, and a round ice gem in front of them.
+			for (let i = 0; i < 3; i++) {
+				const r = f(0.34 + 0.16 * i, 0.5).add(V3(0.02, 0.02, 0));
+				const len = 0.66 - 0.1 * i;
+				claw(m, r, V3(0.05, 0.16 - 0.03 * i, len * 0.45), V3(0.06, 0.02 - 0.04 * i, len), 0.11 - 0.012 * i, V3(1, -0.2, 0).Unit, i === 1 ? "plain" : "gold");
+			}
+			const n = nrm(0.2, 0.42);
+			roundGem(m, facing(f(0.2, 0.42).add(n.mul(0.02)), n, Vector3.zAxis), 0.07);
+		}
+	});
+}
+function wolfPauldron(m: Soup): void {
+	wolfShoulder(m, false);
+}
+function wolfCrests(m: Soup): void {
+	wolfShoulder(m, true);
+	m.mirror(0, true);
+}
+
+/** Long splints hanging from a crimson band round the thigh, `len` studs long (the left side longer), and a laminar knee. */
+function wolfTasset(m: Soup, len: number): void {
+	const A0 = rad(-40);
+	const A1 = rad(165);
+	const spot = (ang: number, y: number, h: number) => {
+		const t = math.clamp((0.95 - y) / 1.6, 0, 1.2);
+		const [x, z] = polar(ang, 0.45 + 0.13 * t + h, 0.49 + 0.13 * t + h, 3.4);
+		return V3(x + 0.02, y, z);
+	};
+	sheet(m, (u, v) => spot(A1 + (A0 - A1) * u, 0.95 - v * (len + 0.1), -0.015), 16, [{ to: 1, rows: 4, s: "black", ur: 1 }], 0.03);
+	sheet(m, (u, v) => spot(A1 + (A0 - A1) * u, 0.96 - v * 0.16, 0.03), 16, [{ to: 1, rows: 1, s: "plain", ur: 4 }], 0.03);
+	tube(m, along((t) => spot(A1 + (A0 - A1) * t, 0.96, 0.035), 16), 0.02, false, 5, "dgold");
+	tube(m, along((t) => spot(A1 + (A0 - A1) * t, 0.8, 0.035), 16), 0.02, false, 5, "dgold");
+	const n = 6;
+	const half = (A1 - A0) / n / 2;
+	for (let c = 0; c < n; c++) {
+		const mid = A0 + (A1 - A0) * ((c + 0.5) / n);
+		const lift = 0.02 + 0.018 * (c % 2);
+		const L = len * (1 - 0.06 * math.abs(c - 1.5));
+		const o = [v2(-1, 0), v2(-1, -0.7), v2(-0.92, -0.84), v2(-0.7, -0.94), v2(-0.36, -0.99), v2(0, -1), v2(0.36, -0.99), v2(0.7, -0.94), v2(0.92, -0.84), v2(1, -0.7), v2(1, 0)].map((q) => v2(q.X * 0.13, q.Y * L));
+		const bend: Bend = (x, y, h) => spot(mid + (x / 0.13) * half * 0.94, 0.82 + y, lift + h + (-y / L) * 0.05);
+		plate(m, o, v2(0, -L * 0.5), [[0, -0.02, "dgold"], [0, 0.03, "dgold"], [0.014, 0.04, "dgold"], [0.024, 0.03, "dgold"]], c === 1 || c === 4 ? "plain" : "red", 0.03, bend, 3);
+		stud(m, bend(0, -0.08, 0.05), bend(0, -0.08, 1).sub(bend(0, -0.08, 0)).Unit, 0.035);
+	}
+	// Knee: a domed cop with three laminar silver arcs across it and a stud.
+	const cop: Surface = (u, v) => {
+		const a = rad(82) * (1 - 2 * u);
+		const e = rad(48 - 128 * v);
+		return V3(0.45 * sin(a) * cos(e) ** 0.35, -0.8 + 0.44 * sin(e), -0.52 * cos(a) ** 0.6 * cos(e) ** 0.6);
+	};
+	sheet(m, cop, 12, [{ to: 1, rows: 7, s: "plain", ur: 0.6 }], 0.03);
+	tube(m, along((t) => cop(t, 0), 12), 0.028);
+	const outOf = (p: Vector3) => p.sub(V3(0, -0.8, 0)).Unit;
+	for (let k = 0; k < 3; k++) {
+		const pts = along((t) => {
+			const p = cop(0.18 + 0.64 * t, 0.42 + 0.14 * k);
+			return p.add(outOf(p).mul(0.03));
+		}, 12);
+		blade(m, pts, (t) => 0.036 * math.sin(math.max(0.04, t) * PI) ** 0.5 + 0.004, 0.024, V3(0, 0.2, -1).Unit, "gold");
+	}
+	const c0 = cop(0.5, 0.32);
+	stud(m, c0.add(outOf(c0).mul(0.02)), outOf(c0), 0.06);
+}
+
+function wolfGreave(m: Soup): void {
+	greave(m, [{ to: 0.8, rows: 3, s: "fil", ur: 2 }, { to: 1, rows: 1, s: "plain", ur: 3 }]);
+	// A raised silver ridge down the shin, ending in a small crescent.
+	const pts = along((t) => {
+		const y = 0.3 - t * 0.58;
+		return V3(0, y, -0.57 - 0.04 * t * t);
+	}, 10);
+	blade(m, pts, (t) => 0.038 * (1 - 0.4 * t) + 0.004, 0.03, V3(0, 0, -1), "gold");
+	stud(m, V3(0, 0.3, -0.6), V3(0, 0.2, -1).Unit, 0.05);
+	crescent(m, V3(0, -0.2, -0.62), Vector3.xAxis, Vector3.yAxis, 0.14, rad(200), rad(340), 0.035);
+}
+
+function wolfBoot(m: Soup): void {
+	boot(m, true);
+	// Fur cuff round the ankle.
+	const ring = (u: number) => {
+		const [x, z] = polar(u * 2 * PI, 0.44, 0.52, 4);
+		return V3(x, 0.26, z + 0.22);
+	};
+	furBand(m, ring, (u) => {
+		const p = ring(u);
+		return V3(p.X, 0.6, p.Z - 0.22).Unit;
+	}, 0.1, 0.18, 14);
+}
+
+/** Long, nearly straight sabre with a clipped point, a crescent guard. Frame as sabre(): grip (0.0855, -1.82), edge +X (the convex side). */
+function wolfSword(m: Soup): void {
+	const X = 0.08;
+	// y, spine x, edge x: the edge stays convex all the way, the spine is clipped towards the point.
+	const st: [number, number, number][] = [
+		[-0.95, -0.07, 0.15], [-0.5, -0.08, 0.155], [0, -0.09, 0.162], [0.5, -0.1, 0.172], [1, -0.11, 0.182], [1.4, -0.12, 0.186], [1.7, -0.13, 0.18], [1.95, -0.1, 0.165], [2.15, -0.03, 0.14], [2.32, 0.03, 0.11], [2.46, 0.07, 0.077],
+	];
+	for (let i = 0; i < st.size() - 1; i++) {
+		const sect = (e: [number, number, number]) => {
+			const at = (f: number, z: number) => V3(e[1] + (e[2] - e[1]) * f, e[0], z);
+			const k = math.min(1, (e[2] - e[1]) / 0.2);
+			return [at(0, 0.04 * k), at(0.1, 0.052 * k), at(0.42, 0.05 * k), at(0.5, 0.04 * k), at(0.78, 0.032 * k), at(1, 0)];
+		};
+		const A = sect(st[i]);
+		const B = sect(st[i + 1]);
+		// Spine silver, polished flat with the ice engraving, a bright ridge, the bevel, then the white cutting edge.
+		const strips: Strip[] = ["gold", "etch", "hi", "steel", "steel"];
+		const va = [0.04, 0.04, 0.04, 0, 0.7];
+		const vb = [0.96, 0.96, 0.96, 0.62, 1];
+		for (let k = 0; k < 5; k++) {
+			const ua = (st[i][0] + 1) * 0.62;
+			const ub = (st[i + 1][0] + 1) * 0.62;
+			const t = [uvIn(strips[k], ua, va[k]), uvIn(strips[k], ua, vb[k]), uvIn(strips[k], ub, vb[k]), uvIn(strips[k], ub, va[k])];
+			m.quad(A[k], A[k + 1], B[k + 1], B[k], t[0], t[1], t[2], t[3]);
+			const bk = (p: Vector3) => V3(p.X, p.Y, -p.Z);
+			m.quad(bk(B[k]), bk(B[k + 1]), bk(A[k + 1]), bk(A[k]), t[3], t[2], t[1], t[0]);
+		}
+		const w = uvIn("gold", st[i][0], 0.5);
+		m.quad(A[0], B[0], V3(B[0].X, B[0].Y, -B[0].Z), V3(A[0].X, A[0].Y, -A[0].Z), w, w, w, w);
+	}
+	// Round guard with silver crescent arms reaching up beside the blade, a round ice gem on either face.
+	lathe(m, new CFrame(X, -1.06, 0), [[0.1, -0.08], [0.17, -0.08], [0.26, -0.06, "black"], [0.29, -0.065, "dgold"], [0.31, -0.02, "hi"], [0.31, 0.02, "gold"], [0.29, 0.065, "hi"], [0.26, 0.06, "dgold"], [0.17, 0.09, "black"], [0.15, 0.18, "dgold"], [0.1, 0.2]], 16, 2);
+	for (const z of [-1, 1]) {
+		roundGem(m, facing(V3(X, -0.88, z * 0.09), V3(0, 0, z)), 0.09);
+		blade(m, curve(V3(X + z * 0.22, -1.04, 0), V3(X + z * 0.52, -0.98, 0), V3(X + z * 0.36, -0.6, 0), 10), (t) => 0.07 * (1 - t) ** 1.1 + 0.003, 0.045, Vector3.zAxis);
+	}
+	// Leather grip in silver bands, a crescent pommel with ice gems.
+	lathe(m, new CFrame(X, 0, 0), [[0.1, -1.1], [0.112, -1.6, "black"], [0.1, -2.06, "black"]], 10, 0.3);
+	for (let i = 0; i < 4; i++) lathe(m, new CFrame(X, -1.22 - i * 0.26, 0), [[0.1, -0.025], [0.13, 0], [0.1, 0.025]], 10);
+	lathe(m, new CFrame(X, -2.1, 0), [[0.08, 0.1], [0.16, 0.05], [0.18, -0.02, "hi"], [0.14, -0.12], [0.07, -0.24], [0, -0.32]], 12);
+	for (const z of [-1, 1]) roundGem(m, facing(V3(X, -2.12, z * 0.13), V3(0, 0, z)), 0.055);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Designs, cache, fitting
 // ---------------------------------------------------------------------------------------------------------------------
@@ -849,6 +1509,8 @@ interface Design {
 	pieces: PieceDef[];
 	/** Replaces the look of the stored weapon mesh, which stays as the invisible grip and trail carrier. */
 	weapon: PieceDef[];
+	/** Atlas layout, when not the standard one. */
+	strips?: Record<Strip, [number, number]>;
 }
 function pair(name: string, ref: string, build: (m: Soup) => void): PieceDef[] {
 	return [
@@ -857,6 +1519,29 @@ function pair(name: string, ref: string, build: (m: Soup) => void): PieceDef[] {
 	];
 }
 const DESIGNS: Record<string, Design> = {
+	tortoise_white: {
+		pieces: [
+			{ name: "helm", limb: "Head", ref: "Head", mirror: false, build: helmWhite },
+			{ name: "cuirass", limb: "UpperTorso", ref: "UpperTorso", mirror: false, build: torsoWhite },
+			{ name: "belt", limb: "LowerTorso", ref: "LowerTorso", mirror: false, build: waistWhite },
+			...pair("boot", "LowerLeg", bootWhite),
+		],
+		// The stored tortoise_1_weapon mesh stays as it is.
+		weapon: [],
+	},
+	tortoise_blue: {
+		pieces: [
+			{ name: "helm", limb: "Head", ref: "Head", mirror: false, build: helmBlue },
+			{ name: "cuirass", limb: "UpperTorso", ref: "UpperTorso", mirror: false, build: torsoBlue },
+			{ name: "belt", limb: "LowerTorso", ref: "LowerTorso", mirror: false, build: waistBlue },
+			...pair("pauldron", "UpperArm", pauldron),
+			...pair("tasset", "UpperLeg", (m) => tasset(m, 2, 4, 0.78, 0.6, false, "black", "gold")),
+			...pair("greave", "LowerLeg", (m) => greave(m, [{ to: 0.8, rows: 3, s: "black", ur: 1 }, { to: 1, rows: 1, s: "fil", ur: 3 }], true)),
+			...pair("boot", "Foot", (m) => boot(m, false)),
+		],
+		// The stored tortoise_2_weapon mesh stays as it is.
+		weapon: [],
+	},
 	tortoise_red: {
 		pieces: [
 			{ name: "helm", limb: "Head", ref: "Head", mirror: false, build: helm },
@@ -870,6 +1555,28 @@ const DESIGNS: Record<string, Design> = {
 			...pair("boot", "Foot", boot),
 		],
 		weapon: [{ name: "blade", limb: "", ref: "Weapon", mirror: false, build: sabre }],
+	},
+	wolf_red: {
+		strips: WOLF_STRIPS,
+		pieces: [
+			{ name: "helm", limb: "Head", ref: "Head", mirror: false, build: wolfHelm },
+			{ name: "cuirass", limb: "UpperTorso", ref: "UpperTorso", mirror: false, build: wolfTorso },
+			{ name: "belt", limb: "LowerTorso", ref: "LowerTorso", mirror: false, build: wolfWaist },
+			{ name: "crests", limb: "UpperTorso", ref: "UpperTorso", mirror: false, build: wolfCrests },
+			...pair("pauldron", "UpperArm", wolfPauldron),
+			...pair("bracer", "LowerArm", (m) =>
+				bracer(m, (at, out, up) => {
+					roundGem(m, facing(at.add(out.mul(0.01)), out, up), 0.075);
+					crescent(m, at.add(out.mul(0.045)), out.Cross(up).Unit, up, 0.15, rad(200), rad(340), 0.04);
+				}),
+			),
+			// Asymmetric: the left splints hang longer.
+			{ name: "tasset_Right", limb: "RightUpperLeg", ref: "UpperLeg", mirror: false, build: (m) => wolfTasset(m, 1.1) },
+			{ name: "tasset_Left", limb: "LeftUpperLeg", ref: "UpperLeg", mirror: true, build: (m) => wolfTasset(m, 1.5) },
+			...pair("greave", "LowerLeg", wolfGreave),
+			...pair("boot", "Foot", wolfBoot),
+		],
+		weapon: [{ name: "blade", limb: "", ref: "Weapon", mirror: false, build: wolfSword }],
 	},
 };
 
@@ -960,7 +1667,9 @@ function protosOf(designId: string, kind: "pieces" | "weapon"): Proto[] | undefi
 		const out: Proto[] = [];
 		for (const d of design[kind]) {
 			const m = new Soup();
+			layout = design.strips ?? STRIPS;
 			d.build(m);
+			layout = STRIPS;
 			if (d.mirror) m.mirror(0, false);
 			const b = bake(m);
 			b.part.Name = `GearMesh_${d.name}`;
@@ -970,7 +1679,7 @@ function protosOf(designId: string, kind: "pieces" | "weapon"): Proto[] | undefi
 		return out;
 	});
 	if (!ok) {
-		warn(`[ornate] ${id} 建立失敗：${result}`);
+		warn(`[ornate] ${id} ????????{result}`);
 		cache.set(id, "failed");
 		return undefined;
 	}
@@ -1026,6 +1735,7 @@ function attach(p: Proto, limb: BasePart, parent: Instance, surface: SurfaceAppe
 export function equipOrnate(avatar: Model, gear: Folder, id: string, surface: SurfaceAppearance, keep?: (pieceName: string) => boolean): boolean {
 	const protos = protosOf(id, "pieces");
 	if (protos === undefined) return false;
+	gear.SetAttribute("OrnateDesign", id); // read by the legendary fx for their theme
 	for (const p of protos) {
 		if (keep !== undefined && !keep(p.name)) continue;
 		const limb = avatar.FindFirstChild(p.limb);

@@ -19,7 +19,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--color-only') COLOR_ONLY = true;
   else positional.push(argv[i]);
 }
-if (![1, 2, 3, 4].includes(TIER)) { console.error('--tier must be 1, 2, 3 or 4'); process.exit(1); }
+if (![1, 2, 3, 4, 5].includes(TIER)) { console.error('--tier must be 1, 2, 3, 4 or 5 (5 = Grey Wolf legendary)'); process.exit(1); }
 const [geoDir, outDir, ...only] = positional;
 mkdirSync(outDir, { recursive: true });
 const PARTS = ['UpperTorso', 'LowerTorso', 'LeftUpperArm', 'LeftLowerArm', 'RightUpperArm', 'RightLowerArm', 'LeftUpperLeg', 'LeftLowerLeg', 'RightUpperLeg', 'RightLowerLeg', 'LeftFoot', 'RightFoot'];
@@ -34,14 +34,34 @@ function vnoise(x, y) { const ix = Math.floor(x), iy = Math.floor(y), fx = x - i
 // Colour palettes per tier. GOLD* = metal trim slots, BLACK* = cloth slots, LEATHER*, THREAD = stitches,
 // GROOVE = quilt seam shadow, SOLE = foot tread, EMPTY = texels outside every island. Tier 3 is the original gold/black set.
 const PALETTES = {
-	1: { GOLD: [176, 178, 182], GOLD_HI: [226, 228, 232], GOLD_LO: [96, 98, 104], BLACK: [206, 200, 188], BLACK_HI: [232, 227, 216], LEATHER: [126, 92, 60], LEATHER_HI: [168, 128, 90], THREAD: [150, 150, 146], GROOVE: [96, 92, 84], SOLE: [52, 40, 30], EMPTY: [18, 17, 22] },
+	// Tier 1: unbleached linen, tan leather where the higher tiers have scales, dark iron trim (no bright metal).
+	1: { GOLD: [92, 90, 86], GOLD_HI: [140, 137, 130], GOLD_LO: [48, 46, 44], BLACK: [192, 182, 160], BLACK_HI: [218, 210, 190], LEATHER: [118, 86, 56], LEATHER_HI: [156, 118, 80], THREAD: [178, 160, 128], GROOVE: [112, 102, 84], SOLE: [52, 40, 30], EMPTY: [18, 17, 22] },
 	2: { GOLD: [190, 200, 214], GOLD_HI: [240, 246, 252], GOLD_LO: [98, 108, 126], BLACK: [24, 48, 112], BLACK_HI: [56, 92, 176], LEATHER: [18, 22, 38], LEATHER_HI: [44, 54, 84], THREAD: [170, 196, 230], GROOVE: [8, 14, 36], SOLE: [14, 16, 24], EMPTY: [18, 17, 22] },
 	3: { GOLD: [214, 170, 66], GOLD_HI: [255, 232, 150], GOLD_LO: [118, 82, 22], BLACK: [19, 18, 24], BLACK_HI: [52, 50, 62], LEATHER: [30, 24, 22], LEATHER_HI: [74, 58, 46], THREAD: [150, 118, 60], GROOVE: [8, 8, 10], SOLE: [12, 11, 12], EMPTY: [18, 17, 22] },
+	// 5: Grey Wolf legendary: silver trim, charcoal quilt, blue-grey steel fang scales, crimson thread.
+	5: { GOLD: [190, 198, 212], GOLD_HI: [240, 244, 252], GOLD_LO: [70, 76, 92], BLACK: [26, 28, 34], BLACK_HI: [58, 62, 72], LEATHER: [28, 26, 28], LEATHER_HI: [66, 62, 64], THREAD: [168, 24, 34], GROOVE: [8, 8, 12], SOLE: [14, 14, 16], EMPTY: [18, 17, 22] },
 	4: { GOLD: [214, 160, 60], GOLD_HI: [236, 190, 110], GOLD_LO: [108, 70, 20], BLACK: [84, 12, 18], BLACK_HI: [112, 20, 26], LEATHER: [22, 20, 20], LEATHER_HI: [56, 52, 52], THREAD: [222, 180, 80], GROOVE: [36, 6, 8], SOLE: [16, 8, 8], EMPTY: [18, 17, 22] },
 };
 const { GOLD, GOLD_HI, GOLD_LO, BLACK, BLACK_HI, LEATHER, LEATHER_HI, THREAD, GROOVE, SOLE, EMPTY } = PALETTES[TIER];
 // Tier 4 only: crimson lacquer faces for the hex scales (used when goldScales(..., crimsonFace = true))
 const CRIM = { LO: [64, 8, 12], MID: [128, 16, 22], HI: [176, 34, 36] };
+// Tier 2 only: blue-grey steel faces with a growth ring, so the scales read as tortoise scutes rather than mail.
+const STEEL = { LO: [34, 46, 74], MID: [64, 84, 124], HI: [104, 126, 166] };
+// Tier 5 only: cold blue-grey steel faces on fang-shaped scales (fangCell).
+const WOLF_STEEL = { LO: [50, 58, 76], MID: [104, 116, 138], HI: [156, 170, 192] };
+// Rows of scales with a flat top and a pointed foot, upper rows over lower ones; same fields as hexCell.
+function fangCell(a, y, period) {
+  const cols = Math.max(1, Math.round(period / 0.19)), cw = period / cols, rh = 0.15, hw = cw * 0.49, P = rh * 0.75, top = rh * 0.62;
+  const r0 = Math.floor(y / rh);
+  let fall = null;
+  for (let r = r0 + 1; r >= r0 - 1; r--) {
+    const off = r & 1 ? cw / 2 : 0, cx = Math.round((a - off) / cw) * cw + off, yc = r * rh, dx = a - cx, dy = y - yc, ax = Math.abs(dx);
+    const e = Math.min(hw - ax, top - dy, dy < 0 ? (hw * (1 + dy / P) - ax) * 0.8 : 1e9);
+    if (e > 0) return { dx, dy: dy - (top - P) / 2, e, k: rh * 0.7, cw, rr: r };
+    if (fall === null || e > fall.e) fall = { dx, dy, e: 0, k: rh * 0.7, cw, rr: r };
+  }
+  return fall;
+}
 
 // ----- material evaluators: each returns {c:[r,g,b], h:height(studs), m:metal 0..1, r:rough 0..1}
 // Pointy-top hex grid; returns {dx,dy,e} with e = distance (studs) to the nearest cell border.
@@ -72,23 +92,30 @@ function hexCell(a, y, R, period) {
 
 function goldScales(a, y, ds, period, tone, crimsonFace = false) {
   const R = 0.11;
-  const c = hexCell(a, y, R, period);
+  const c = TIER === 5 ? fangCell(a, y, period) : hexCell(a, y, R, period);
   const r = Math.hypot(c.dx, c.dy);
   const body = sstep(0.0, 0.06 * c.cw, c.e); // 0 in the groove, 1 on the plate
   let h = 0.018 * Math.sqrt(body) * (1 - 0.35 * (r / c.k)) + 0.006 * sstep(0.2, 0.9, c.dy / c.k);
   // light from the upper left: bright on the top-left of each plate, shaded toward the lower right
   const lit = clamp(0.55 + (-c.dx * 0.6 - c.dy * 0.9) / c.k * 0.55, 0, 1);
   // crimson faces (tier 4): plate colour is crimson lacquer, the groove/border stays gold
-  const FLO = crimsonFace ? CRIM.LO : GOLD_LO, FMID = crimsonFace ? CRIM.MID : GOLD, FHI = crimsonFace ? CRIM.HI : GOLD_HI;
+  const scute = TIER === 2 && crimsonFace;
+  const FACE = scute ? STEEL : TIER === 5 ? WOLF_STEEL : CRIM;
+  const FLO = crimsonFace ? FACE.LO : GOLD_LO, FMID = crimsonFace ? FACE.MID : GOLD, FHI = crimsonFace ? FACE.HI : GOLD_HI;
   let col = mix3(FLO, FMID, sstep(0.0, 0.5, lit));
   col = mix3(col, FHI, sstep(0.55, 1.0, lit) * 0.85);
   // plate rim highlight and groove darkening
-  col = mix3(col, crimsonFace ? GOLD : GOLD_LO, (1 - body) * 0.9);
+  col = mix3(col, crimsonFace && !scute ? GOLD : GOLD_LO, (1 - body) * 0.9);
   col = mix3(col, GOLD_HI, sstep(0.05 * c.cw, 0.09 * c.cw, c.e) * (1 - sstep(0.09 * c.cw, 0.14 * c.cw, c.e)) * 0.35);
-  // rivet at the plate centre
-  const rv = 1 - sstep(0.016, 0.026, r);
+  // rivet at the plate centre; tier 2 scutes get an engraved growth ring instead
+  const rv = scute ? 0 : 1 - sstep(0.016, 0.026, r);
   col = mix3(col, GOLD_HI, rv * 0.7);
   h += 0.01 * rv;
+  if (scute) {
+    const ring = 1 - sstep(0.006, 0.012, Math.abs(c.e - 0.32 * c.k));
+    col = mix3(col, FACE.LO, ring * 0.75);
+    col = mix3(col, GOLD, (1 - sstep(0.0, 0.004, Math.abs(c.e - 0.32 * c.k - 0.012))) * 0.35);
+  }
   // brushed wear
   const wear = vnoise(a * 90, y * 90) * 0.5 + vnoise(a * 400, y * 400) * 0.5;
   const wearT = sstep(0.62, 0.95, wear) * 0.35 * tone;
@@ -173,15 +200,20 @@ function evalPart(name, a, yl, p, ds) {
   // yG: height in avatar space continues the lattice phase across joints
   const yG = p.yg0 + yl * p.ygs;
   let c;
-  const gold = (m) => goldScales(a, yG, ds, period, 1, TIER === 4);
+  const gold = (m) => (TIER === 1 ? leather(a, yG, ds, period) : goldScales(a, yG, ds, period, 1, TIER === 4 || TIER === 2 || TIER === 5));
   const cloth = () => quiltedCloth(a, yG, ds, period);
   const lea = () => leather(a, yG, ds, period);
   const base = name.replace(/^(Left|Right)/, '');
   if (base === 'UpperArm') {
     c = cloth();
+    if (TIER === 1) {
+      // tier 1: leather cuff at the sleeve end, so the elbow overlap with the leather forearm stays leather on leather
+      const l = lea(), k = 1 - sstep(0.56, 0.59, d); // the forearm swallows about the lowest 0.45 stud
+      c = { c: mix3(c.c, l.c, k), h: mix(c.h, l.h, k), m: 0, r: mix(c.r, l.r, k) };
+    }
     c = band(c, a, d, 0.07, 0.07, ds, period);
     c = band(c, a, d, 0.22, 0.025, ds, period);
-    c = stitchLine(c, a, d, 0.36, ds, period);
+    c = stitchLine(c, a, d, TIER === 1 ? 0.54 : 0.36, ds, period);
     c = band(c, a, top, 0.05, 0.05, ds, period);
   } else if (base === 'LowerArm') {
     // wrist cuff (distal) in black leather, gold vambrace above it
@@ -217,18 +249,30 @@ function evalPart(name, a, yl, p, ds) {
     c = lea();
     // gold toe cap on the front (negative local z) and heel trim, tread at the sole
     const front = clamp((-p.q[2]) / (p.size[2] / 2), -1, 1);
-    const g = goldScales(a, yG, ds, period, 1); // toe trim stays gold on tier 4
+    const g = TIER === 1 ? leather(a, yG, ds, period) : goldScales(a, yG, ds, period, 1); // toe trim stays gold on tier 4; plain leather on tier 1
     const kt = sstep(0.35, 0.5, front) * sstep(0.1 * Hh, 0.2 * Hh, d);
     c = { c: mix3(c.c, g.c, kt), h: mix(c.h, g.h, kt), m: mix(c.m, g.m, kt), r: mix(c.r, g.r, kt) };
     c = stitchLine(c, a, d, 0.45 * Hh, ds, period);
+    if (TIER === 1) {
+      // tier 1: paint a rounded toe onto the block foot: shade the front corners and the top front edge, and stitch a
+      // curved toe-cap seam across the vamp
+      const side = clamp(Math.abs(p.q[0]) / (p.size[0] / 2), 0, 1);
+      const shade = Math.max(sstep(0.5, 1, front) * sstep(0.45, 1, side), 0.7 * sstep(0.55, 1, front) * sstep(0.7 * Hh, Hh, d));
+      const seamD = Math.abs(front - (0.42 + 0.35 * side * side)) * (p.size[2] / 2);
+      const seam = (1 - sstep(0.006, 0.012, seamD)) * sstep(0.2 * Hh, 0.3 * Hh, d);
+      const dash = sstep(0.4, 0.55, Math.abs((((a / 0.05) % 1) + 1) % 1 - 0.5) * 2);
+      const col = mix3(c.c.map((v) => v * (1 - 0.5 * shade)), LEATHER_HI, 0.25 * sstep(0.1, 0.45, front) * (1 - sstep(0.6, 0.9, front)) * (1 - side));
+      c = { ...c, c: mix3(mix3(col, GOLD_LO, seam * 0.6), THREAD, seam * dash * 0.8), h: c.h - 0.006 * seam };
+    }
     const sole = 1 - sstep(0.06 * Hh, 0.08 * Hh, d);
     const tread = sstep(0.3, 0.5, Math.abs((((a / 0.08) % 1) + 1) % 1 - 0.5) * 2);
     c = { c: mix3(c.c, SOLE, sole), h: c.h + 0.01 * sole * tread, m: 0, r: mix(c.r, 0.9, sole) };
     c = band(c, a, top, 0.04, 0.04, ds, period);
   } else if (name === 'UpperTorso') {
-    c = cloth();
-    c = band(c, a, top, 0.06, 0.06, ds, period);
-    c = band(c, a, d, 0.05, 0.05, ds, period);
+    // tier 1: leather under the leather cuirass, so the body corners that poke through its shell do not show as linen flecks
+    c = TIER === 1 ? lea() : cloth();
+    if (TIER !== 1) c = band(c, a, top, 0.06, 0.06, ds, period); // tier 1: no iron bands, all of it hides under the cuirass
+    if (TIER !== 1) c = band(c, a, d, 0.05, 0.05, ds, period);
     c = stitchLine(c, a, d, 0.5, ds, period);
   } else {
     // LowerTorso: leather belt on top, quilted skirt cloth below, gold trim at the hem
@@ -333,7 +377,7 @@ function bake(name) {
   for (let i = 0; i < N * N; i++) if (!filled[i]) { color[i * 4] = EMPTY[0]; color[i * 4 + 1] = EMPTY[1]; color[i * 4 + 2] = EMPTY[2]; color[i * 4 + 3] = 255; normal[i * 3] = 128; normal[i * 3 + 1] = 128; normal[i * 3 + 2] = 255; metal[i] = 0; rough[i] = 200; }
   writePng(join(outDir, name + '_color.png'), N, N, 6, color, 4);
   if (COLOR_ONLY) {
-    if (TIER === 4) writePng(join(outDir, name + '_metal.png'), N, N, 0, metal, 1); // tier 4 metal map is always written
+    if (TIER === 4 || TIER === 5 || TIER === 1) writePng(join(outDir, name + '_metal.png'), N, N, 0, metal, 1); // tier 4 and tier 1 (leather, not metal) always write it
     return;
   }
   writePng(join(outDir, name + '_normal.png'), N, N, 2, normal, 3);
